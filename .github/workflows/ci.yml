@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prisma-validate:
+    name: Validate Prisma Schema
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Validate prisma/schema.prisma
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/moshi_moshi
+        run: npx -y prisma@6 validate --schema=prisma/schema.prisma
+
+  app-ci:
+    name: Typecheck, Lint, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect application manifest
+        id: detect
+        shell: bash
+        run: |
+          if [ -f "package.json" ]; then
+            echo "has_pkg=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_pkg=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f "package-lock.json" ]; then
+            echo "has_lock=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_lock=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Step 0 Status Notice
+        if: steps.detect.outputs.has_pkg != 'true'
+        run: echo "No package.json yet (Step 0 design phase). Skipping Node build/test checks."
+
+      - name: Setup Node.js 24 (with npm cache)
+        if: steps.detect.outputs.has_pkg == 'true' && steps.detect.outputs.has_lock == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Setup Node.js 24 (no lockfile)
+        if: steps.detect.outputs.has_pkg == 'true' && steps.detect.outputs.has_lock != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        if: steps.detect.outputs.has_pkg == 'true'
+        shell: bash
+        run: |
+          if [ "${{ steps.detect.outputs.has_lock }}" = "true" ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Generate Prisma Client
+        if: steps.detect.outputs.has_pkg == 'true'
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/moshi_moshi
+        run: npx prisma generate
+
+      - name: Typecheck
+        if: steps.detect.outputs.has_pkg == 'true'
+        run: npm run typecheck
+
+      - name: Lint
+        if: steps.detect.outputs.has_pkg == 'true'
+        run: npm run lint
+
+      - name: Run Tests
+        if: steps.detect.outputs.has_pkg == 'true'
+        run: npm test
+
+      - name: Build
+        if: steps.detect.outputs.has_pkg == 'true'
+        run: npm run build
+
+  docker-build-check:
+    name: Docker Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect Dockerfile
+        id: detect
+        shell: bash
+        run: |
+          if [ -f "Dockerfile" ]; then
+            echo "has_docker=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_docker=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip Docker build in Step 0
+        if: steps.detect.outputs.has_docker != 'true'
+        run: echo "No Dockerfile yet (Step 0 design phase). Skipping Docker build check."
+
+      - name: Build Docker image
+        if: steps.detect.outputs.has_docker == 'true'
+        run: docker build -t moshi-moshi:ci .

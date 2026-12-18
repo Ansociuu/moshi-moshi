@@ -1,0 +1,30 @@
+name: Render Cron Tick (Mode A)
+
+# Uncomment the schedule below once you have deployed Mode A on Render Free
+# and configured RENDER_APP_URL + CRON_SECRET in GitHub Repository Secrets.
+on:
+  workflow_dispatch:
+  # schedule:
+  #   - cron: "*/15 * * * *"
+
+jobs:
+  trigger-cron-tick:
+    name: Ping /internal/cron/tick
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render scheduler endpoint
+        env:
+          RENDER_APP_URL: ${{ secrets.RENDER_APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        shell: bash
+        run: |
+          if [ -z "$RENDER_APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "RENDER_APP_URL or CRON_SECRET secret is not set yet. Skipping cron tick."
+            exit 0
+          fi
+
+          TARGET_URL="${RENDER_APP_URL%/}/internal/cron/tick"
+          echo "Calling $TARGET_URL ..."
+          curl --fail --silent --show-error --max-time 60 \
+            -X POST "$TARGET_URL" \
+            -H "X-Cron-Secret: ${CRON_SECRET}"

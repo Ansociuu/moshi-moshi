@@ -1,0 +1,256 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum JlptLevel {
+  N5
+  N4
+  N3
+  N2
+}
+
+enum DeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  COMPLETED
+  SKIPPED
+  IN_PROGRESS
+}
+
+enum LearningStatus {
+  NEW
+  LEARNING
+  MASTERED
+}
+
+enum KaiwaMode {
+  GUIDED
+  FREE
+}
+
+model User {
+  id                   String   @id @default(uuid()) @db.Uuid
+  telegramId           BigInt   @unique @map("telegram_id")
+  displayName          String?  @map("display_name")
+  jlptLevel            JlptLevel @default(N5) @map("jlpt_level")
+  timezone             String   @default("Asia/Ho_Chi_Minh")
+  dailyVocabularyTime  String   @default("08:00") @map("daily_vocabulary_time")
+  dailyKaiwaTime       String   @default("20:00") @map("daily_kaiwa_time")
+  isActive             Boolean  @default(true) @map("is_active")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  userVocabulary       UserVocabulary[]
+  vocabularyDeliveries DailyVocabularyDelivery[]
+  kaiwaDeliveries      DailyKaiwaDelivery[]
+  kaiwaAttempts        KaiwaAttempt[]
+  kaiwaProgress        UserKaiwaProgress[]
+
+  @@map("users")
+}
+
+model Vocabulary {
+  id             String   @id @default(uuid()) @db.Uuid
+  word           String
+  reading        String
+  romaji         String?
+  meaningVi      String   @map("meaning_vi")
+  partOfSpeech   String?  @map("part_of_speech")
+  jlptLevel      JlptLevel @map("jlpt_level")
+  exampleJp      String?  @map("example_jp")
+  exampleVi      String?  @map("example_vi")
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  userProgress   UserVocabulary[]
+  deliveryItems  DailyVocabularyItem[]
+  kaiwaLinks     KaiwaVocabulary[]
+
+  @@index([jlptLevel, isActive])
+  @@map("vocabulary")
+}
+
+model UserVocabulary {
+  id                  String         @id @default(uuid()) @db.Uuid
+  userId              String         @db.Uuid @map("user_id")
+  vocabularyId        String         @db.Uuid @map("vocabulary_id")
+  status              LearningStatus @default(LEARNING)
+  firstLearnedAt      DateTime       @default(now()) @map("first_learned_at")
+  nextReviewAt        DateTime?      @map("next_review_at")
+  reviewIntervalIndex Int            @default(0) @map("review_interval_index")
+  reviewCount         Int            @default(0) @map("review_count")
+  correctCount        Int            @default(0) @map("correct_count")
+
+  user                User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vocabulary          Vocabulary     @relation(fields: [vocabularyId], references: [id], onDelete: Restrict)
+  reviewLogs          VocabularyReviewLog[]
+
+  @@unique([userId, vocabularyId])
+  @@index([userId, nextReviewAt])
+  @@map("user_vocabulary")
+}
+
+model DailyVocabularyDelivery {
+  id           String         @id @default(uuid()) @db.Uuid
+  userId       String         @db.Uuid @map("user_id")
+  deliveryDate DateTime       @db.Date @map("delivery_date")
+  status       DeliveryStatus @default(PENDING)
+  sentAt       DateTime?      @map("sent_at")
+  createdAt    DateTime       @default(now()) @map("created_at")
+
+  user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items        DailyVocabularyItem[]
+
+  @@unique([userId, deliveryDate])
+  @@map("daily_vocabulary_deliveries")
+}
+
+model DailyVocabularyItem {
+  id             String @id @default(uuid()) @db.Uuid
+  deliveryId     String @db.Uuid @map("delivery_id")
+  vocabularyId   String @db.Uuid @map("vocabulary_id")
+  position       Int
+
+  delivery       DailyVocabularyDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  vocabulary     Vocabulary @relation(fields: [vocabularyId], references: [id], onDelete: Restrict)
+
+  @@unique([deliveryId, position])
+  @@unique([deliveryId, vocabularyId])
+  @@map("daily_vocabulary_items")
+}
+
+model VocabularyReviewLog {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userVocabularyId   String   @db.Uuid @map("user_vocabulary_id")
+  isCorrect          Boolean  @map("is_correct")
+  reviewedAt         DateTime @default(now()) @map("reviewed_at")
+  nextReviewAt       DateTime? @map("next_review_at")
+
+  userVocabulary     UserVocabulary @relation(fields: [userVocabularyId], references: [id], onDelete: Cascade)
+
+  @@index([userVocabularyId, reviewedAt])
+  @@map("vocabulary_review_logs")
+}
+
+model KaiwaScenario {
+  id              String   @id @default(uuid()) @db.Uuid
+  title           String
+  description     String?
+  jlptLevel       JlptLevel @map("jlpt_level")
+  category        String
+  difficultyOrder Int      @default(1) @map("difficulty_order")
+  isActive        Boolean  @default(true) @map("is_active")
+
+  steps           KaiwaStep[]
+  deliveries      DailyKaiwaDelivery[]
+  userProgress    UserKaiwaProgress[]
+  vocabularyLinks KaiwaVocabulary[]
+
+  @@index([jlptLevel, isActive])
+  @@map("kaiwa_scenarios")
+}
+
+model KaiwaStep {
+  id             String   @id @default(uuid()) @db.Uuid
+  scenarioId     String   @db.Uuid @map("scenario_id")
+  stepOrder      Int      @map("step_order")
+  speaker        String?
+  promptJp       String   @map("prompt_jp")
+  promptVi       String   @map("prompt_vi")
+  explanationVi  String?  @map("explanation_vi")
+  expectedAnswer String   @map("expected_answer")
+  isActive       Boolean  @default(true) @map("is_active")
+
+  scenario       KaiwaScenario @relation(fields: [scenarioId], references: [id], onDelete: Cascade)
+  options        KaiwaOption[]
+  deliveries     DailyKaiwaDelivery[]
+  attempts       KaiwaAttempt[]
+  progressRefs   UserKaiwaProgress[] @relation("LastKaiwaStep")
+
+  @@unique([scenarioId, stepOrder])
+  @@map("kaiwa_steps")
+}
+
+model KaiwaOption {
+  id                String  @id @default(uuid()) @db.Uuid
+  stepId            String  @db.Uuid @map("step_id")
+  answerText        String  @map("answer_text")
+  normalizedAnswer  String  @map("normalized_answer")
+  isCorrect         Boolean @default(false) @map("is_correct")
+  explanationVi     String? @map("explanation_vi")
+
+  step              KaiwaStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+
+  @@index([stepId])
+  @@map("kaiwa_options")
+}
+
+model DailyKaiwaDelivery {
+  id           String         @id @default(uuid()) @db.Uuid
+  userId       String         @db.Uuid @map("user_id")
+  scenarioId   String         @db.Uuid @map("scenario_id")
+  stepId       String         @db.Uuid @map("step_id")
+  deliveryDate DateTime       @db.Date @map("delivery_date")
+  status       DeliveryStatus @default(PENDING)
+  sentAt       DateTime?      @map("sent_at")
+  completedAt  DateTime?      @map("completed_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scenario     KaiwaScenario @relation(fields: [scenarioId], references: [id], onDelete: Restrict)
+  step         KaiwaStep     @relation(fields: [stepId], references: [id], onDelete: Restrict)
+  attempts     KaiwaAttempt[]
+
+  @@unique([userId, deliveryDate])
+  @@map("daily_kaiwa_deliveries")
+}
+
+model KaiwaAttempt {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @db.Uuid @map("user_id")
+  stepId       String    @db.Uuid @map("step_id")
+  deliveryId   String    @db.Uuid @map("delivery_id")
+  mode         KaiwaMode
+  userAnswer   String    @map("user_answer")
+  isCorrect    Boolean   @map("is_correct")
+  attemptedAt  DateTime  @default(now()) @map("attempted_at")
+
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  step         KaiwaStep          @relation(fields: [stepId], references: [id], onDelete: Restrict)
+  delivery     DailyKaiwaDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  @@index([userId, attemptedAt])
+  @@map("kaiwa_attempts")
+}
+
+model UserKaiwaProgress {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @db.Uuid @map("user_id")
+  scenarioId      String   @db.Uuid @map("scenario_id")
+  lastStepId      String?  @db.Uuid @map("last_step_id")
+  status          String   @default("NEW")
+  lastPracticedAt DateTime? @map("last_practiced_at")
+
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scenario        KaiwaScenario @relation(fields: [scenarioId], references: [id], onDelete: Cascade)
+  lastStep        KaiwaStep?    @relation("LastKaiwaStep", fields: [lastStepId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, scenarioId])
+  @@map("user_kaiwa_progress")
+}
+
+model KaiwaVocabulary {
+  scenarioId   String @db.Uuid @map("scenario_id")
+  vocabularyId String @db.Uuid @map("vocabulary_id")
+
+  scenario     KaiwaScenario @relation(fields: [scenarioId], references: [id], onDelete: Cascade)
+  vocabulary   Vocabulary @relation(fields: [vocabularyId], references: [id], onDelete: Cascade)
+
+  @@id([scenarioId, vocabularyId])
+  @@map("kaiwa_vocabulary")
+}

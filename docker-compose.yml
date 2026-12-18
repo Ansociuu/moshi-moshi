@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: moshi_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-moshi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-moshi_dev_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-moshi_moshi}
+      TZ: UTC
+    ports:
+      - "5432:5432"
+    volumes:
+      - moshi_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-moshi} -d ${POSTGRES_DB:-moshi_moshi}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: moshi_bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      BOT_MODE: ${BOT_MODE:-polling}
+      PORT: ${PORT:-3000}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-moshi}:${POSTGRES_PASSWORD:-moshi_dev_pass}@postgres:5432/${POSTGRES_DB:-moshi_moshi}
+    ports:
+      - "${PORT:-3000}:${PORT:-3000}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:' + (process.env.PORT || 3000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  moshi_pg_data:

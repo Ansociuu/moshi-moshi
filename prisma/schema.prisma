@@ -1,0 +1,388 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// Enums (14)
+// ============================================================================
+
+enum JlptLevel {
+  N5
+  N4
+  N3
+  N2
+  N1
+}
+
+enum LearningPhase {
+  SWEEP_N5_N4
+  SWEEP_N3
+  SPRINT_N2
+  JAPAN_WORK_PREP
+  MAINTENANCE
+}
+
+enum VocabDomain {
+  JLPT_CORE
+  IT_SOFTWARE
+  JAPAN_LIFE
+  USER_CUSTOM
+}
+
+enum FsrsState {
+  NEW
+  LEARNING
+  REVIEW
+  RELEARNING
+}
+
+enum ReviewRating {
+  AGAIN
+  HARD
+  GOOD
+  EASY
+}
+
+enum QuizType {
+  KANJI_TO_MEANING
+  MEANING_TO_WORD
+  AUDIO_RECALL
+  CLOZE_CONTEXT
+}
+
+enum DeliveryType {
+  DAILY_VOCAB
+  DAILY_SWEEP
+  DAILY_REVIEW
+  DAILY_KAIWA
+  WEEKLY_DIGEST
+}
+
+enum TransportStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum LearningStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED
+}
+
+enum KaiwaTrack {
+  DAILY_LIFE
+  IT_ENGINEERING
+  OFFICE_KEIGO
+  FREE_TOPIC
+}
+
+enum KaiwaMode {
+  VOICE_FIRST
+  TEXT_FREE
+  GUIDED_CHOICES
+  SHADOWING
+}
+
+enum KaiwaSessionStatus {
+  ACTIVE
+  COMPLETED
+  ABANDONED
+}
+
+enum TurnRole {
+  BOT
+  USER
+}
+
+enum TurnInputType {
+  TEXT
+  VOICE
+  OPTION_CLICK
+}
+
+// ============================================================================
+// Models (12)
+// ============================================================================
+
+model User {
+  id                 String        @id @default(uuid()) @db.Uuid
+  telegramId         BigInt        @unique @map("telegram_id")
+  username           String?
+  displayName        String?       @map("display_name")
+  currentJlpt        JlptLevel     @default(N5) @map("current_jlpt")
+  targetJlpt         JlptLevel     @default(N2) @map("target_jlpt")
+  learningPhase      LearningPhase @default(SWEEP_N5_N4) @map("learning_phase")
+  examDate           DateTime?     @db.Date @map("exam_date")
+  workStartDate      DateTime?     @db.Date @map("work_start_date")
+  profession         String        @default("IT_SOFTWARE")
+  timezone           String        @default("Asia/Ho_Chi_Minh")
+  dailyVocabTime     String        @default("08:00") @map("daily_vocab_time")
+  dailyKaiwaTime     String        @default("20:00") @map("daily_kaiwa_time")
+  dailyNewLimit      Int           @default(10) @map("daily_new_limit")
+  dailySweepLimit    Int           @default(20) @map("daily_sweep_limit")
+  dailyReviewCap     Int           @default(15) @map("daily_review_cap")
+  showRomaji         Boolean       @default(false) @map("show_romaji")
+  hideKaiwaTextFirst Boolean       @default(false) @map("hide_kaiwa_text_first")
+  preferredKaiwaTrack KaiwaTrack   @default(IT_ENGINEERING) @map("preferred_kaiwa_track")
+  dailyAiQuota       Int           @default(30) @map("daily_ai_quota")
+  isAdmin            Boolean       @default(false) @map("is_admin")
+  isActive           Boolean       @default(true) @map("is_active")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+
+  userVocabulary   UserVocabulary[]
+  reviewLogs       ReviewLog[]
+  dailyDeliveries  DailyDelivery[]
+  kaiwaSessions    KaiwaSession[]
+  aiUsageLogs      AiUsageLog[]
+  customVocabulary Vocabulary[]
+
+  @@map("users")
+}
+
+model Kanji {
+  id            String   @id @default(uuid()) @db.Uuid
+  character     String   @unique
+  hanViet       String   @map("han_viet")
+  meaningVi     String   @map("meaning_vi")
+  onyomi        String[] @default([])
+  kunyomi       String[] @default([])
+  radicals      String?
+  mnemonicVi    String?  @map("mnemonic_vi")
+  strokeCount   Int?     @map("stroke_count")
+  jlptLevel     JlptLevel @map("jlpt_level")
+  frequencyRank Int?     @map("frequency_rank")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  vocabularyLinks VocabularyKanji[]
+
+  @@index([jlptLevel])
+  @@map("kanji")
+}
+
+model Vocabulary {
+  id                 String      @id @default(uuid()) @db.Uuid
+  scopeKey           String      @default("GLOBAL") @map("scope_key")
+  word               String
+  reading            String
+  romaji             String?
+  hanViet            String?     @map("han_viet")
+  meaningVi          String      @map("meaning_vi")
+  wordType           String?     @map("word_type")
+  jlptLevel          JlptLevel   @map("jlpt_level")
+  domain             VocabDomain @default(JLPT_CORE)
+  tags               String[]    @default([])
+  registerNote       String?     @map("register_note")
+  exampleJp          String?     @map("example_jp")
+  exampleReading     String?     @map("example_reading")
+  exampleVi          String?     @map("example_vi")
+  nuanceNote         String?     @map("nuance_note")
+  audioFileId        String?     @map("audio_file_id")
+  exampleAudioFileId String?     @map("example_audio_file_id")
+  frequencyRank      Int?        @map("frequency_rank")
+  source             String?
+  ownerUserId        String?     @db.Uuid @map("owner_user_id")
+  isActive           Boolean     @default(true) @map("is_active")
+  createdAt          DateTime    @default(now()) @map("created_at")
+  updatedAt          DateTime    @updatedAt @map("updated_at")
+
+  owner         User?               @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  kanjiLinks    VocabularyKanji[]
+  userProgress  UserVocabulary[]
+  deliveryItems DailyDeliveryItem[]
+
+  @@unique([scopeKey, word, reading])
+  @@index([jlptLevel, domain, isActive, frequencyRank])
+  @@index([ownerUserId])
+  @@map("vocabulary")
+}
+
+model VocabularyKanji {
+  vocabularyId String @db.Uuid @map("vocabulary_id")
+  kanjiId      String @db.Uuid @map("kanji_id")
+  position     Int    @default(0)
+
+  vocabulary Vocabulary @relation(fields: [vocabularyId], references: [id], onDelete: Cascade)
+  kanji      Kanji      @relation(fields: [kanjiId], references: [id], onDelete: Cascade)
+
+  @@id([vocabularyId, kanjiId])
+  @@index([kanjiId])
+  @@map("vocabulary_kanji")
+}
+
+model UserVocabulary {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @db.Uuid @map("user_id")
+  vocabularyId      String    @db.Uuid @map("vocabulary_id")
+  fsrsState         FsrsState @default(NEW) @map("fsrs_state")
+  dueAt             DateTime? @map("due_at")
+  stability         Float     @default(0)
+  difficulty        Float     @default(0)
+  elapsedDays       Int       @default(0) @map("elapsed_days")
+  scheduledDays     Int       @default(0) @map("scheduled_days")
+  learningSteps     Int       @default(0) @map("learning_steps")
+  reps              Int       @default(0)
+  lapses            Int       @default(0)
+  lastReviewAt      DateTime? @map("last_review_at")
+  isMasteredBySweep Boolean   @default(false) @map("is_mastered_by_sweep")
+  isSuspended       Boolean   @default(false) @map("is_suspended")
+  firstSeenAt       DateTime  @default(now()) @map("first_seen_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vocabulary Vocabulary  @relation(fields: [vocabularyId], references: [id], onDelete: Restrict)
+  reviewLogs ReviewLog[]
+
+  @@unique([userId, vocabularyId])
+  @@index([userId, isSuspended, isMasteredBySweep, dueAt])
+  @@map("user_vocabulary")
+}
+
+model ReviewLog {
+  id               String       @id @default(uuid()) @db.Uuid
+  userId           String       @db.Uuid @map("user_id")
+  userVocabularyId String       @db.Uuid @map("user_vocabulary_id")
+  rating           ReviewRating
+  quizType         QuizType     @default(KANJI_TO_MEANING) @map("quiz_type")
+  stateBefore      FsrsState    @map("state_before")
+  stateAfter       FsrsState    @map("state_after")
+  stabilityAfter   Float        @map("stability_after")
+  difficultyAfter  Float        @map("difficulty_after")
+  scheduledDays    Int          @map("scheduled_days")
+  responseTimeMs   Int?         @map("response_time_ms")
+  reviewedAt       DateTime     @default(now()) @map("reviewed_at")
+
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userVocabulary UserVocabulary @relation(fields: [userVocabularyId], references: [id], onDelete: Cascade)
+
+  @@index([userId, reviewedAt])
+  @@index([userVocabularyId, reviewedAt])
+  @@map("review_logs")
+}
+
+model DailyDelivery {
+  id                String          @id @default(uuid()) @db.Uuid
+  userId            String          @db.Uuid @map("user_id")
+  deliveryType      DeliveryType    @map("delivery_type")
+  deliveryDate      DateTime        @db.Date @map("delivery_date")
+  transportStatus   TransportStatus @default(PENDING) @map("transport_status")
+  learningStatus    LearningStatus  @default(NOT_STARTED) @map("learning_status")
+  telegramChatId    BigInt?         @map("telegram_chat_id")
+  telegramMessageId Int?            @map("telegram_message_id")
+  retryCount        Int             @default(0) @map("retry_count")
+  lastError         String?         @map("last_error")
+  metadata          Json?
+  sentAt            DateTime?       @map("sent_at")
+  completedAt       DateTime?       @map("completed_at")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items        DailyDeliveryItem[]
+  kaiwaSession KaiwaSession?
+
+  @@unique([userId, deliveryType, deliveryDate])
+  @@index([deliveryDate, transportStatus])
+  @@index([userId, deliveryDate])
+  @@map("daily_deliveries")
+}
+
+model DailyDeliveryItem {
+  id           String  @id @default(uuid()) @db.Uuid
+  deliveryId   String  @db.Uuid @map("delivery_id")
+  vocabularyId String  @db.Uuid @map("vocabulary_id")
+  position     Int
+  isCompleted  Boolean @default(false) @map("is_completed")
+  outcome      String?
+
+  delivery   DailyDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  vocabulary Vocabulary    @relation(fields: [vocabularyId], references: [id], onDelete: Restrict)
+
+  @@unique([deliveryId, position])
+  @@unique([deliveryId, vocabularyId])
+  @@map("daily_delivery_items")
+}
+
+model KaiwaSession {
+  id              String             @id @default(uuid()) @db.Uuid
+  userId          String             @db.Uuid @map("user_id")
+  deliveryId      String?            @unique @db.Uuid @map("delivery_id")
+  track           KaiwaTrack         @default(IT_ENGINEERING)
+  mode            KaiwaMode          @default(VOICE_FIRST)
+  jlptLevel       JlptLevel          @map("jlpt_level")
+  scenarioCode    String?            @map("scenario_code")
+  scenarioTitle   String             @map("scenario_title")
+  scenarioBriefVi String             @map("scenario_brief_vi")
+  aiRoleDesc      String             @map("ai_role_desc")
+  targetVocabIds  String[]           @default([]) @db.Uuid @map("target_vocab_ids")
+  usedVocabIds    String[]           @default([]) @db.Uuid @map("used_vocab_ids")
+  maxTurns        Int                @default(4) @map("max_turns")
+  currentTurn     Int                @default(0) @map("current_turn")
+  status          KaiwaSessionStatus @default(ACTIVE)
+  recapJson       Json?              @map("recap_json")
+  startedAt       DateTime           @default(now()) @map("started_at")
+  completedAt     DateTime?          @map("completed_at")
+
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  delivery DailyDelivery? @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
+  turns    KaiwaTurn[]
+
+  @@index([userId, status, startedAt])
+  @@map("kaiwa_sessions")
+}
+
+model KaiwaTurn {
+  id                  String        @id @default(uuid()) @db.Uuid
+  sessionId           String        @db.Uuid @map("session_id")
+  turnNumber          Int           @map("turn_number")
+  role                TurnRole
+  inputType           TurnInputType @default(TEXT) @map("input_type")
+  contentJp           String        @map("content_jp")
+  contentVi           String?       @map("content_vi")
+  audioFileId         String?       @map("audio_file_id")
+  feedbackVi          String?       @map("feedback_vi")
+  naturalSuggestionJp String?       @map("natural_suggestion_jp")
+  hintsJson           Json?         @map("hints_json")
+  tokensUsed          Int?          @map("tokens_used")
+  createdAt           DateTime      @default(now()) @map("created_at")
+
+  session KaiwaSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, turnNumber])
+  @@map("kaiwa_turns")
+}
+
+model AiUsageLog {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @db.Uuid @map("user_id")
+  feature          String
+  provider         String
+  model            String
+  inputTokens      Int      @default(0) @map("input_tokens")
+  outputTokens     Int      @default(0) @map("output_tokens")
+  audioSeconds     Float?   @map("audio_seconds")
+  estimatedCostUsd Float    @default(0) @map("estimated_cost_usd")
+  usageDate        DateTime @db.Date @map("usage_date")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usageDate])
+  @@index([usageDate, feature])
+  @@map("ai_usage_logs")
+}
+
+model BotSession {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("bot_sessions")
+}

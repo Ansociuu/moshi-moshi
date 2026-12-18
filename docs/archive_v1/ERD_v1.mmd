@@ -1,0 +1,117 @@
+erDiagram
+    USERS ||--o{ USER_VOCABULARY : learns
+    VOCABULARY ||--o{ USER_VOCABULARY : tracked_for
+    USERS ||--o{ DAILY_VOCABULARY_DELIVERIES : receives
+    DAILY_VOCABULARY_DELIVERIES ||--|{ DAILY_VOCABULARY_ITEMS : contains
+    VOCABULARY ||--o{ DAILY_VOCABULARY_ITEMS : delivered
+    USER_VOCABULARY ||--o{ VOCABULARY_REVIEW_LOGS : reviewed
+
+    USERS ||--o{ DAILY_KAIWA_DELIVERIES : receives
+    KAIWA_SCENARIOS ||--o{ DAILY_KAIWA_DELIVERIES : assigned
+    KAIWA_STEPS ||--o{ DAILY_KAIWA_DELIVERIES : assigned_step
+    KAIWA_SCENARIOS ||--|{ KAIWA_STEPS : contains
+    KAIWA_STEPS ||--o{ KAIWA_OPTIONS : offers
+    USERS ||--o{ KAIWA_ATTEMPTS : makes
+    KAIWA_STEPS ||--o{ KAIWA_ATTEMPTS : answered
+    DAILY_KAIWA_DELIVERIES ||--o{ KAIWA_ATTEMPTS : records
+    USERS ||--o{ USER_KAIWA_PROGRESS : tracks
+    KAIWA_SCENARIOS ||--o{ USER_KAIWA_PROGRESS : progress_for
+    KAIWA_SCENARIOS ||--o{ KAIWA_VOCABULARY : uses
+    VOCABULARY ||--o{ KAIWA_VOCABULARY : linked_to
+
+    USERS {
+        uuid id PK
+        bigint telegram_id UK
+        varchar jlpt_level
+        varchar timezone
+        time daily_vocabulary_time
+        time daily_kaiwa_time
+        boolean is_active
+    }
+    VOCABULARY {
+        uuid id PK
+        varchar word
+        varchar reading
+        varchar romaji
+        text meaning_vi
+        varchar jlpt_level
+        text example_jp
+        text example_vi
+    }
+    USER_VOCABULARY {
+        uuid id PK
+        uuid user_id FK
+        uuid vocabulary_id FK
+        varchar status
+        timestamp next_review_at
+        int review_interval_index
+    }
+    DAILY_VOCABULARY_DELIVERIES {
+        uuid id PK
+        uuid user_id FK
+        date delivery_date
+        varchar status
+    }
+    DAILY_VOCABULARY_ITEMS {
+        uuid id PK
+        uuid delivery_id FK
+        uuid vocabulary_id FK
+        int position
+    }
+    VOCABULARY_REVIEW_LOGS {
+        uuid id PK
+        uuid user_vocabulary_id FK
+        boolean is_correct
+        timestamp reviewed_at
+        timestamp next_review_at
+    }
+    KAIWA_SCENARIOS {
+        uuid id PK
+        varchar title
+        varchar jlpt_level
+        varchar category
+        int difficulty_order
+    }
+    KAIWA_STEPS {
+        uuid id PK
+        uuid scenario_id FK
+        int step_order
+        text prompt_jp
+        text prompt_vi
+        text expected_answer
+    }
+    KAIWA_OPTIONS {
+        uuid id PK
+        uuid step_id FK
+        text answer_text
+        text normalized_answer
+        boolean is_correct
+    }
+    DAILY_KAIWA_DELIVERIES {
+        uuid id PK
+        uuid user_id FK
+        uuid scenario_id FK
+        uuid step_id FK
+        date delivery_date
+        varchar status
+    }
+    KAIWA_ATTEMPTS {
+        uuid id PK
+        uuid user_id FK
+        uuid step_id FK
+        uuid delivery_id FK
+        varchar mode
+        text user_answer
+        boolean is_correct
+    }
+    USER_KAIWA_PROGRESS {
+        uuid id PK
+        uuid user_id FK
+        uuid scenario_id FK
+        uuid last_step_id FK
+        varchar status
+    }
+    KAIWA_VOCABULARY {
+        uuid scenario_id FK
+        uuid vocabulary_id FK
+    }

@@ -1,0 +1,45 @@
+# Render Blueprint for Moshi Moshi 2.0 (Mode A: Zero-Cost Webhook + External Cron)
+# Database: Use Neon Free or Supabase Free PostgreSQL (avoid Render Free DB 30-day expiry).
+services:
+  - type: web
+    name: moshi-moshi-bot
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci && npx prisma generate && npm run build
+    startCommand: npx prisma migrate deploy && npm run start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: BOT_MODE
+        value: webhook
+      - key: LOG_LEVEL
+        value: info
+      - key: AI_PROVIDER
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: DEFAULT_DAILY_AI_QUOTA
+        value: "30"
+      - key: TTS_PROVIDER
+        value: edge
+      - key: TTS_VOICE_FEMALE
+        value: ja-JP-NanamiNeural
+      - key: TTS_VOICE_MALE
+        value: ja-JP-KeitaNeural
+      - key: DATABASE_URL
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
+      - key: WEBHOOK_URL
+        sync: false
+      - key: WEBHOOK_SECRET
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ADMIN_TELEGRAM_IDS
+        sync: false

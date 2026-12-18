@@ -1,0 +1,26 @@
+# Enforce LF line endings across Windows, Linux CI, Render, and Docker
+* text=auto eol=lf
+
+*.ts text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.mmd text eol=lf
+*.prisma text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.sh text eol=lf
+Dockerfile* text eol=lf
+.env.example text eol=lf
+
+# Binary assets
+*.docx binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.ogg binary
+*.mp3 binary

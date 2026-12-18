@@ -1,0 +1,50 @@
+name: Deploy to VPS (Mode B)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  deploy-vps:
+    name: SSH & Docker Compose Deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate deployment secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        shell: bash
+        run: |
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ] || [ -z "$VPS_SSH_KEY" ]; then
+            echo "::error::Missing VPS_HOST, VPS_USER, or VPS_SSH_KEY repository secret."
+            exit 1
+          fi
+
+      - name: Setup SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.VPS_SSH_KEY }}
+
+      - name: Pull, Build & Migrate on VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR }}
+        shell: bash
+        run: |
+          PORT="${VPS_PORT:-22}"
+          APP_DIR="${VPS_APP_DIR:-~/moshi-moshi}"
+          ssh -o StrictHostKeyChecking=accept-new -p "$PORT" "${VPS_USER}@${VPS_HOST}" <<EOF
+            set -e
+            cd ${APP_DIR}
+            git pull --ff-only origin main
+            docker compose up -d --build
+            docker compose exec -T bot npx prisma migrate deploy
+            sleep 5
+            curl --fail --silent http://localhost:3000/health
+            echo "VPS deploy verified successfully."
+          EOF

@@ -1,0 +1,203 @@
+erDiagram
+    User ||--o{ UserVocabulary : "tracks_fsrs"
+    User ||--o{ ReviewLog : "logs_reviews"
+    User ||--o{ DailyDelivery : "receives"
+    User ||--o{ KaiwaSession : "practices"
+    User ||--o{ AiUsageLog : "consumes_quota"
+    User ||--o{ Vocabulary : "owns_custom"
+
+    Vocabulary ||--o{ UserVocabulary : "tracked_for"
+    Vocabulary ||--o{ DailyDeliveryItem : "delivered_in"
+    Vocabulary ||--o{ VocabularyKanji : "composed_of"
+    Kanji ||--o{ VocabularyKanji : "appears_in"
+
+    UserVocabulary ||--o{ ReviewLog : "history"
+
+    DailyDelivery ||--o{ DailyDeliveryItem : "contains"
+    DailyDelivery ||--o| KaiwaSession : "triggers"
+
+    KaiwaSession ||--o{ KaiwaTurn : "has_turns"
+
+    User {
+        uuid id PK
+        bigint telegram_id UK
+        string username
+        string display_name
+        enum current_jlpt
+        enum target_jlpt
+        enum learning_phase
+        date exam_date
+        date work_start_date
+        string profession
+        string timezone
+        string daily_vocab_time
+        string daily_kaiwa_time
+        int daily_new_limit
+        int daily_sweep_limit
+        int daily_review_cap
+        boolean show_romaji
+        boolean hide_kaiwa_text_first
+        enum preferred_kaiwa_track
+        int daily_ai_quota
+        boolean is_admin
+        boolean is_active
+    }
+
+    Kanji {
+        uuid id PK
+        string character UK
+        string han_viet
+        string meaning_vi
+        string[] onyomi
+        string[] kunyomi
+        string radicals
+        string mnemonic_vi
+        int stroke_count
+        enum jlpt_level
+        int frequency_rank
+    }
+
+    Vocabulary {
+        uuid id PK
+        string scope_key UK
+        string word UK
+        string reading UK
+        string romaji
+        string han_viet
+        string meaning_vi
+        string word_type
+        enum jlpt_level
+        enum domain
+        string[] tags
+        string register_note
+        string example_jp
+        string example_reading
+        string example_vi
+        string nuance_note
+        string audio_file_id
+        string example_audio_file_id
+        int frequency_rank
+        string source
+        uuid owner_user_id FK
+        boolean is_active
+    }
+
+    VocabularyKanji {
+        uuid vocabulary_id PK,FK
+        uuid kanji_id PK,FK
+        int position
+    }
+
+    UserVocabulary {
+        uuid id PK
+        uuid user_id FK,UK
+        uuid vocabulary_id FK,UK
+        enum fsrs_state
+        datetime due_at
+        float stability
+        float difficulty
+        int elapsed_days
+        int scheduled_days
+        int learning_steps
+        int reps
+        int lapses
+        datetime last_review_at
+        boolean is_mastered_by_sweep
+        boolean is_suspended
+    }
+
+    ReviewLog {
+        uuid id PK
+        uuid user_id FK
+        uuid user_vocabulary_id FK
+        enum rating
+        enum quiz_type
+        enum state_before
+        enum state_after
+        float stability_after
+        float difficulty_after
+        int scheduled_days
+        int response_time_ms
+        datetime reviewed_at
+    }
+
+    DailyDelivery {
+        uuid id PK
+        uuid user_id FK,UK
+        enum delivery_type UK
+        date delivery_date UK
+        enum transport_status
+        enum learning_status
+        bigint telegram_chat_id
+        int telegram_message_id
+        int retry_count
+        string last_error
+        json metadata
+        datetime sent_at
+        datetime completed_at
+    }
+
+    DailyDeliveryItem {
+        uuid id PK
+        uuid delivery_id FK,UK
+        uuid vocabulary_id FK,UK
+        int position UK
+        boolean is_completed
+        string outcome
+    }
+
+    KaiwaSession {
+        uuid id PK
+        uuid user_id FK
+        uuid delivery_id FK,UK
+        enum track
+        enum mode
+        enum jlpt_level
+        string scenario_code
+        string scenario_title
+        string scenario_brief_vi
+        string ai_role_desc
+        uuid[] target_vocab_ids
+        uuid[] used_vocab_ids
+        int max_turns
+        int current_turn
+        enum status
+        json recap_json
+        datetime started_at
+        datetime completed_at
+    }
+
+    KaiwaTurn {
+        uuid id PK
+        uuid session_id FK
+        int turn_number
+        enum role
+        enum input_type
+        string content_jp
+        string content_vi
+        string audio_file_id
+        string feedback_vi
+        string natural_suggestion_jp
+        json hints_json
+        int tokens_used
+        datetime created_at
+    }
+
+    AiUsageLog {
+        uuid id PK
+        uuid user_id FK
+        string feature
+        string provider
+        string model
+        int input_tokens
+        int output_tokens
+        float audio_seconds
+        float estimated_cost_usd
+        date usage_date
+    }
+
+    BotSession {
+        string key PK
+        json value
+        datetime updated_at
+    }
