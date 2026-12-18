@@ -1,0 +1,17 @@
+node_modules
+dist
+coverage
+.git
+.env
+.env.*
+!.env.example
+docs
+tests
+backups
+*.sql
+*.sql.gz
+*.log
+*.ogg
+*.mp3
+.vscode
+.idea

@@ -31,6 +31,7 @@ services:
       BOT_MODE: ${BOT_MODE:-polling}
       PORT: ${PORT:-3000}
       DATABASE_URL: postgresql://${POSTGRES_USER:-moshi}:${POSTGRES_PASSWORD:-moshi_dev_pass}@postgres:5432/${POSTGRES_DB:-moshi_moshi}
+      DIRECT_URL: postgresql://${POSTGRES_USER:-moshi}:${POSTGRES_PASSWORD:-moshi_dev_pass}@postgres:5432/${POSTGRES_DB:-moshi_moshi}
     ports:
       - "${PORT:-3000}:${PORT:-3000}"
     depends_on:

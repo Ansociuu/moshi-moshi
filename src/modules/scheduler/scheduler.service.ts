@@ -1,0 +1,254 @@
+import {
+  DeliveryType,
+  LearningPhase,
+  LearningStatus,
+  Prisma,
+  TransportStatus,
+  type PrismaClient,
+  type User,
+} from "@prisma/client";
+import type { AppLogger } from "../../lib/logger.js";
+import { getLocalDateParts, isWithinDeliveryWindow } from "../../lib/timezone.js";
+import { getPhaseVocabFilter } from "../vocab/vocab.service.js";
+
+export interface DailyDispatchPayload {
+  deliveryId: string;
+  telegramId: bigint;
+  deliveryType: DeliveryType;
+  itemCount: number;
+  dueReviewCount: number;
+  phase: LearningPhase;
+}
+
+export interface DailyMessageSender {
+  sendDailyMorningPrompt(
+    payload: DailyDispatchPayload,
+  ): Promise<{ chatId: bigint; messageId: number }>;
+}
+
+export interface SchedulerTickSummary {
+  scannedUsers: number;
+  createdDeliveries: number;
+  sentDeliveries: number;
+  retriedDeliveries: number;
+  failedDeliveries: number;
+}
+
+const MAX_RETRIES = 3;
+
+export function resolveMorningDeliveryType(phase: LearningPhase): DeliveryType {
+  if (phase === LearningPhase.SWEEP_N5_N4 || phase === LearningPhase.SWEEP_N3) {
+    return DeliveryType.DAILY_SWEEP;
+  }
+  return DeliveryType.DAILY_VOCAB;
+}
+
+export function isPrismaUniqueError(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    return error.code === "P2002";
+  }
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "P2002"
+  );
+}
+
+export class SchedulerService {
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly sender: DailyMessageSender,
+    private readonly logger: AppLogger,
+  ) {}
+
+  async runTick(now: Date = new Date()): Promise<SchedulerTickSummary> {
+    const summary: SchedulerTickSummary = {
+      scannedUsers: 0,
+      createdDeliveries: 0,
+      sentDeliveries: 0,
+      retriedDeliveries: 0,
+      failedDeliveries: 0,
+    };
+
+    const activeUsers = await this.prisma.user.findMany({
+      where: { isActive: true },
+    });
+    summary.scannedUsers = activeUsers.length;
+
+    for (const user of activeUsers) {
+      await this.processUserMorning(user, now, summary);
+    }
+
+    return summary;
+  }
+
+  private async processUserMorning(
+    user: User,
+    now: Date,
+    summary: SchedulerTickSummary,
+  ): Promise<void> {
+    const { localDateUtc, localHHMM } = getLocalDateParts(now, user.timezone);
+    if (!isWithinDeliveryWindow(localHHMM, user.dailyVocabTime, "22:00")) {
+      return;
+    }
+
+    const deliveryType = resolveMorningDeliveryType(user.learningPhase);
+
+    const existing = await this.prisma.dailyDelivery.findUnique({
+      where: {
+        userId_deliveryType_deliveryDate: {
+          userId: user.id,
+          deliveryType,
+          deliveryDate: localDateUtc,
+        },
+      },
+      include: {
+        items: { orderBy: { position: "asc" } },
+      },
+    });
+
+    // Already sent or permanently failed after max retries -> idempotent no-op
+    if (existing) {
+      if (existing.transportStatus === TransportStatus.SENT) {
+        return;
+      }
+      if (existing.retryCount >= MAX_RETRIES) {
+        return;
+      }
+
+      // Retry using exact existing items (never regenerate a new batch!)
+      summary.retriedDeliveries += 1;
+      await this.dispatchAndRecord(user, existing.id, deliveryType, existing.items.length, now, summary);
+      return;
+    }
+
+    // Create new PENDING delivery + items in a short transaction (NO external HTTP calls inside tx!)
+    const limit =
+      deliveryType === DeliveryType.DAILY_SWEEP ? user.dailySweepLimit : user.dailyNewLimit;
+    const phaseFilter = getPhaseVocabFilter(user.learningPhase);
+
+    let createdId: string | null = null;
+    let createdItemCount = 0;
+
+    try {
+      const result = await this.prisma.$transaction(async (tx) => {
+        const candidates = await tx.vocabulary.findMany({
+          where: {
+            scopeKey: "GLOBAL",
+            isActive: true,
+            AND: [phaseFilter],
+            userProgress: { none: { userId: user.id } },
+          },
+          orderBy: [{ frequencyRank: "asc" }, { createdAt: "asc" }],
+          take: limit,
+          select: { id: true },
+        });
+
+        const delivery = await tx.dailyDelivery.create({
+          data: {
+            userId: user.id,
+            deliveryType,
+            deliveryDate: localDateUtc,
+            transportStatus: TransportStatus.PENDING,
+            learningStatus: LearningStatus.NOT_STARTED,
+            metadata: {
+              phase: user.learningPhase,
+              plannedCount: candidates.length,
+            },
+            items: {
+              create: candidates.map((c, idx) => ({
+                vocabularyId: c.id,
+                position: idx + 1,
+              })),
+            },
+          },
+          select: { id: true },
+        });
+
+        return { id: delivery.id, itemCount: candidates.length };
+      });
+
+      createdId = result.id;
+      createdItemCount = result.itemCount;
+      summary.createdDeliveries += 1;
+    } catch (err) {
+      if (isPrismaUniqueError(err)) {
+        // Concurrent tick already created today's delivery -> idempotent skip
+        return;
+      }
+      throw err;
+    }
+
+    if (createdId) {
+      await this.dispatchAndRecord(user, createdId, deliveryType, createdItemCount, now, summary);
+    }
+  }
+
+  private async dispatchAndRecord(
+    user: User,
+    deliveryId: string,
+    deliveryType: DeliveryType,
+    itemCount: number,
+    now: Date,
+    summary: SchedulerTickSummary,
+  ): Promise<void> {
+    const dueReviewCount = await this.prisma.userVocabulary.count({
+      where: {
+        userId: user.id,
+        isSuspended: false,
+        isMasteredBySweep: false,
+        OR: [{ dueAt: { lte: now } }, { fsrsState: "NEW" }],
+      },
+    });
+
+    if (itemCount === 0 && dueReviewCount === 0) {
+      // Nothing new in current phase and nothing due -> mark completed silently without spamming
+      await this.prisma.dailyDelivery.update({
+        where: { id: deliveryId },
+        data: {
+          transportStatus: TransportStatus.SENT,
+          learningStatus: LearningStatus.SKIPPED,
+          sentAt: now,
+        },
+      });
+      return;
+    }
+
+    try {
+      const sent = await this.sender.sendDailyMorningPrompt({
+        deliveryId,
+        telegramId: user.telegramId,
+        deliveryType,
+        itemCount,
+        dueReviewCount,
+        phase: user.learningPhase,
+      });
+
+      await this.prisma.dailyDelivery.update({
+        where: { id: deliveryId },
+        data: {
+          transportStatus: TransportStatus.SENT,
+          telegramChatId: sent.chatId,
+          telegramMessageId: sent.messageId,
+          sentAt: new Date(),
+          lastError: null,
+        },
+      });
+      summary.sentDeliveries += 1;
+    } catch (err) {
+      const errMessage = err instanceof Error ? err.message : String(err);
+      this.logger.error({ err, userId: user.id, deliveryId }, "Failed sending daily delivery");
+
+      await this.prisma.dailyDelivery.update({
+        where: { id: deliveryId },
+        data: {
+          transportStatus: TransportStatus.FAILED,
+          retryCount: { increment: 1 },
+          lastError: errMessage.slice(0, 500),
+        },
+      });
+      summary.failedDeliveries += 1;
+    }
+  }
+}

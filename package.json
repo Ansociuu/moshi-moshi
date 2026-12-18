@@ -1,0 +1,51 @@
+{
+  "name": "moshi-moshi",
+  "version": "0.1.0",
+  "description": "Moshi Moshi 2.0 — Personal-first, multi-user-ready Telegram Japanese learning assistant (N5-N2, Kanji Han Viet, FSRS, Voice Kaiwa)",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate",
+    "prisma:migrate:dev": "prisma migrate dev",
+    "prisma:migrate:deploy": "prisma migrate deploy",
+    "db:seed": "tsx prisma/seed/seed.ts"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed/seed.ts"
+  },
+  "dependencies": {
+    "@andresaya/edge-tts": "^1.9.2",
+    "@prisma/client": "^6.19.3",
+    "dotenv": "^18.0.10",
+    "fastify": "^5.12.10",
+    "grammy": "^1.48.0",
+    "node-cron": "^4.6.0",
+    "pino": "^10.4.0",
+    "ts-fsrs": "^5.4.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^24.19.5",
+    "eslint": "^9.39.5",
+    "prettier": "^3.10.3",
+    "prisma": "^6.19.3",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^3.2.7"
+  }
+}

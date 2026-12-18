@@ -26,6 +26,7 @@ jobs:
       - name: Validate prisma/schema.prisma
         env:
           DATABASE_URL: postgresql://ci:ci@localhost:5432/moshi_moshi
+          DIRECT_URL: postgresql://ci:ci@localhost:5432/moshi_moshi
         run: npx -y prisma@6 validate --schema=prisma/schema.prisma
 
   app-ci:
@@ -81,6 +82,7 @@ jobs:
         if: steps.detect.outputs.has_pkg == 'true'
         env:
           DATABASE_URL: postgresql://ci:ci@localhost:5432/moshi_moshi
+          DIRECT_URL: postgresql://ci:ci@localhost:5432/moshi_moshi
         run: npx prisma generate
 
       - name: Typecheck

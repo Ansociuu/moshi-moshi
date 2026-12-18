@@ -26,12 +26,12 @@ Hệ thống được thiết kế để chạy mượt trên **2 chế độ** 
   2. Dùng dịch vụ cron miễn phí bên ngoài (**cron-job.org** hoặc **GitHub Actions**) gọi `POST https://<app>.onrender.com/internal/cron/tick` mỗi **10 phút** kèm header `X-Cron-Secret`. Endpoint này vừa giữ/đánh thức bot đúng giờ gửi bài sáng/tối, vừa kích hoạt Scheduler kiểm tra cửa sổ thời gian địa phương (`local_time >= scheduled_time`).
 
 ### Các bước cài đặt Chế độ A
-1. **Tạo DB miễn phí trên Neon.tech** (hoặc Supabase) → lấy `DATABASE_URL` (nhớ bật `?sslmode=require`).
+1. **Tạo DB miễn phí trên Neon.tech** (khuyên dùng, vùng Singapore `ap-southeast-1`) → lấy cả 2 chuỗi kết nối: `DATABASE_URL` (pooled `-pooler`) và `DIRECT_URL` (direct non-pooled cho `prisma migrate`, đều có `?sslmode=require`).
 2. **Tạo Bot trên Telegram** qua `@BotFather` (`/newbot`) → lấy `BOT_TOKEN`.
-3. **Lấy Gemini API Key** miễn phí tại Google AI Studio → `GEMINI_API_KEY`.
+3. **Lấy Gemini API Key** miễn phí tại Google AI Studio → `GEMINI_API_KEY` (cần từ Bước 2).
 4. **Deploy lên Render bằng [render.yaml](../render.yaml):**
    * Kết nối repo GitHub vào Render Blueprint.
-   * Điền các biến `sync: false` (`DATABASE_URL`, `BOT_TOKEN`, `WEBHOOK_URL`, `WEBHOOK_SECRET`, `GEMINI_API_KEY`, `CRON_SECRET`).
+   * Điền các biến `sync: false` (`DATABASE_URL`, `DIRECT_URL`, `BOT_TOKEN`, `WEBHOOK_URL`, `WEBHOOK_SECRET`, `GEMINI_API_KEY`, `CRON_SECRET`).
    * Render tự chạy `npm ci && npx prisma generate && npm run build` và start `npx prisma migrate deploy && npm run start`.
 5. **Đăng ký Webhook Telegram** (bot tự gọi `bot.api.setWebhook(WEBHOOK_URL, { secret_token: WEBHOOK_SECRET })` khi khởi động ở `BOT_MODE=webhook`).
 6. **Cài External Cron trên cron-job.org:**
