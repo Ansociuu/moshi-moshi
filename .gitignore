@@ -31,9 +31,10 @@ temp/
 *.mp3
 *.wav
 
-# Database dumps & backups
+# Database dumps & backups (keep Prisma migrations tracked!)
 backups/
 *.sql
+!prisma/migrations/**/*.sql
 *.sql.gz
 *.dump
 
@@ -51,3 +52,4 @@ Desktop.ini
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+.neon

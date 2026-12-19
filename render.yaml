@@ -31,6 +31,8 @@ services:
         value: ja-JP-KeitaNeural
       - key: DATABASE_URL
         sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
       - key: BOT_TOKEN
         sync: false
       - key: WEBHOOK_URL
@@ -41,5 +43,9 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: ALLOW_PUBLIC_SIGNUP
+        value: "false"
       - key: ADMIN_TELEGRAM_IDS
+        sync: false
+      - key: ALLOWED_TELEGRAM_IDS
         sync: false
