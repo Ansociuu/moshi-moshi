@@ -1,0 +1,15 @@
+title = "Moshi Moshi 2.0 Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow synthetic dummy tokens/URLs strictly inside unit tests and templates"
+paths = [
+  '''^\.env\.example$''',
+  '''^tests/.*\.test\.ts$''',
+  '''^docs/04_DEPLOYMENT_AND_OPERATIONS\.md$''',
+  '''^Dockerfile$''',
+  '''^docker-compose\.yml$''',
+  '''^\.github/workflows/ci\.yml$''',
+]
