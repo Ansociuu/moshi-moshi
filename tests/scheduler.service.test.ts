@@ -152,4 +152,43 @@ describe("SchedulerService (TC-09, TC-10, TC-11, TC-12)", () => {
     expect(result.createdDeliveries).toBe(0);
     expect(findUnique).not.toHaveBeenCalled();
   });
+
+  it("dispatches evening DAILY_KAIWA prompt inside 20:00..23:30 window idempotently", async () => {
+    const user = makeUser();
+    const deliveryUpdate = vi.fn().mockResolvedValue({});
+    const deliveryCreate = vi.fn().mockResolvedValue({ id: "kaiwa-del-1" });
+    const findUnique = vi.fn().mockImplementation(async ({ where }: { where: { userId_deliveryType_deliveryDate: { deliveryType: DeliveryType } } }) => {
+      if (where.userId_deliveryType_deliveryDate.deliveryType === DeliveryType.DAILY_SWEEP) {
+        // Morning already sent
+        return { id: "morning-1", transportStatus: TransportStatus.SENT, retryCount: 0, items: [] };
+      }
+      return null;
+    });
+
+    const prisma = {
+      user: { findMany: vi.fn().mockResolvedValue([user]) },
+      dailyDelivery: { findUnique, create: deliveryCreate, update: deliveryUpdate },
+    } as unknown as PrismaClient;
+
+    const sender: DailyMessageSender = {
+      sendDailyMorningPrompt: vi.fn(),
+      sendDailyEveningKaiwaPrompt: vi
+        .fn()
+        .mockResolvedValue({ chatId: BigInt(123456), messageId: 202 }),
+    };
+
+    const scheduler = new SchedulerService(prisma, sender, logger);
+    // 20:30 Asia/Ho_Chi_Minh (13:30 UTC)
+    const result = await scheduler.runTick(new Date("2026-12-19T13:30:00.000Z"));
+
+    expect(result.createdDeliveries).toBe(1);
+    expect(result.sentDeliveries).toBe(1);
+    expect(sender.sendDailyMorningPrompt).not.toHaveBeenCalled();
+    expect(sender.sendDailyEveningKaiwaPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        deliveryId: "kaiwa-del-1",
+        preferredTrack: KaiwaTrack.IT_ENGINEERING,
+      }),
+    );
+  });
 });

@@ -14,8 +14,9 @@ export const cb = {
   onboarding: (preset: "N3_TO_N2_IT" | "N2_SPRINT" | "BEGINNER_N5"): string =>
     assertCallbackSize(`ob:${preset}`),
 
-  launch: (target: "sweep" | "vocab" | "review" | "roadmap" | "settings"): string =>
-    assertCallbackSize(`go:${target}`),
+  launch: (
+    target: "sweep" | "vocab" | "review" | "roadmap" | "settings" | "kaiwa" | "shadow",
+  ): string => assertCallbackSize(`go:${target}`),
 
   sweep: (action: "k" | "r" | "rev" | "aud" | "stop", idx: number = 0): string =>
     assertCallbackSize(action === "stop" ? "sw:stop" : `sw:${action}:${idx}`),
@@ -41,6 +42,21 @@ export const cb = {
   settingTrack: (track: KaiwaTrack): string => assertCallbackSize(`st:track:${track}`),
   settingCap: (cap: number): string => assertCallbackSize(`st:cap:${cap}`),
   settingNewLimit: (limit: number): string => assertCallbackSize(`st:new:${limit}`),
+  settingHideKaiwaText: (hide: boolean): string =>
+    assertCallbackSize(`st:hidekw:${hide ? 1 : 0}`),
+
+  kaiwaStart: (track: KaiwaTrack): string => assertCallbackSize(`kw:start:${track}`),
+  kaiwaHint: (): string => assertCallbackSize("kw:hint"),
+  kaiwaGuide: (): string => assertCallbackSize("kw:guide"),
+  kaiwaPick: (idx: number): string => assertCallbackSize(`kw:pick:${idx}`),
+  kaiwaRevealText: (): string => assertCallbackSize("kw:text"),
+  kaiwaAudio: (): string => assertCallbackSize("kw:aud"),
+  kaiwaEnd: (): string => assertCallbackSize("kw:end"),
+  kaiwaSavePhrase: (idx: number): string => assertCallbackSize(`kw:save:${idx}`),
+
+  shadowNew: (): string => assertCallbackSize("sh:new"),
+  shadowAudio: (): string => assertCallbackSize("sh:aud"),
+  shadowStop: (): string => assertCallbackSize("sh:stop"),
 
   deleteConfirm: (): string => assertCallbackSize("del:confirm"),
   deleteCancel: (): string => assertCallbackSize("del:cancel"),

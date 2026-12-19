@@ -92,4 +92,34 @@ export class AudioService {
 
     return { cacheHit: false, fileId: newFileId };
   }
+
+  /**
+   * Synthesizes ad-hoc Japanese speech (for dynamic Kaiwa replies or Shadowing sentences)
+   * and returns the Telegram file_id so it can be replayed via replayAudioFileId() at $0 cost.
+   */
+  async sendAdhocSpeech(
+    api: Api,
+    chatId: number | string,
+    textJp: string,
+    title: string,
+    voice?: string,
+  ): Promise<string> {
+    void api.sendChatAction(chatId, "upload_voice").catch(() => {});
+
+    const { audioBuffer, filename } = await this.ttsProvider.synthesize(
+      textJp,
+      voice ?? this.defaultVoice,
+    );
+
+    const sent = await api.sendAudio(chatId, new InputFile(audioBuffer, filename), {
+      title,
+      performer: "Moshi Moshi 🌸",
+    });
+
+    return sent.audio.file_id;
+  }
+
+  async replayAudioFileId(api: Api, chatId: number | string, fileId: string): Promise<void> {
+    await api.sendAudio(chatId, fileId);
+  }
 }

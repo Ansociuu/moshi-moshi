@@ -39,6 +39,12 @@ const EnvSchema = z
     DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
     DATABASE_URL_UNPOOLED: z.string().min(1, "DATABASE_URL_UNPOOLED is required"),
 
+    // AI Provider (Gemini multimodal: text + voice OGG + vision)
+    AI_PROVIDER: z.enum(["gemini"]).default("gemini"),
+    GEMINI_API_KEY: z.string().optional().default(""),
+    GEMINI_MODEL: z.string().default("gemini-3.5-flash-lite"),
+    DEFAULT_DAILY_AI_QUOTA: z.coerce.number().int().min(1).max(500).default(30),
+
     TTS_PROVIDER: z.enum(["edge"]).default("edge"),
     TTS_VOICE_FEMALE: z.string().default("ja-JP-NanamiNeural"),
     TTS_VOICE_MALE: z.string().default("ja-JP-KeitaNeural"),

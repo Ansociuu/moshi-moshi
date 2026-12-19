@@ -4,6 +4,7 @@ import {
   LearningStatus,
   Prisma,
   TransportStatus,
+  type KaiwaTrack,
   type PrismaClient,
   type User,
 } from "@prisma/client";
@@ -20,10 +21,20 @@ export interface DailyDispatchPayload {
   phase: LearningPhase;
 }
 
+export interface EveningKaiwaDispatchPayload {
+  deliveryId: string;
+  telegramId: bigint;
+  preferredTrack: KaiwaTrack;
+  phase: LearningPhase;
+}
+
 export interface DailyMessageSender {
   sendDailyMorningPrompt(
     payload: DailyDispatchPayload,
   ): Promise<{ chatId: bigint; messageId: number }>;
+  sendDailyEveningKaiwaPrompt?: (
+    payload: EveningKaiwaDispatchPayload,
+  ) => Promise<{ chatId: bigint; messageId: number }>;
 }
 
 export interface SchedulerTickSummary {
@@ -78,6 +89,7 @@ export class SchedulerService {
 
     for (const user of activeUsers) {
       await this.processUserMorning(user, now, summary);
+      await this.processUserEveningKaiwa(user, now, summary);
     }
 
     return summary;
@@ -108,22 +120,23 @@ export class SchedulerService {
       },
     });
 
-    // Already sent or permanently failed after max retries -> idempotent no-op
     if (existing) {
-      if (existing.transportStatus === TransportStatus.SENT) {
-        return;
-      }
-      if (existing.retryCount >= MAX_RETRIES) {
+      if (existing.transportStatus === TransportStatus.SENT || existing.retryCount >= MAX_RETRIES) {
         return;
       }
 
-      // Retry using exact existing items (never regenerate a new batch!)
       summary.retriedDeliveries += 1;
-      await this.dispatchAndRecord(user, existing.id, deliveryType, existing.items.length, now, summary);
+      await this.dispatchMorningAndRecord(
+        user,
+        existing.id,
+        deliveryType,
+        existing.items.length,
+        now,
+        summary,
+      );
       return;
     }
 
-    // Create new PENDING delivery + items in a short transaction (NO external HTTP calls inside tx!)
     const limit =
       deliveryType === DeliveryType.DAILY_SWEEP ? user.dailySweepLimit : user.dailyNewLimit;
     const phaseFilter = getPhaseVocabFilter(user.learningPhase);
@@ -174,18 +187,91 @@ export class SchedulerService {
       summary.createdDeliveries += 1;
     } catch (err) {
       if (isPrismaUniqueError(err)) {
-        // Concurrent tick already created today's delivery -> idempotent skip
         return;
       }
       throw err;
     }
 
     if (createdId) {
-      await this.dispatchAndRecord(user, createdId, deliveryType, createdItemCount, now, summary);
+      await this.dispatchMorningAndRecord(
+        user,
+        createdId,
+        deliveryType,
+        createdItemCount,
+        now,
+        summary,
+      );
     }
   }
 
-  private async dispatchAndRecord(
+  /**
+   * Evening Kaiwa push (zero AI cost on push — invites user with inline buttons;
+   * Gemini is only invoked when the user taps to start).
+   */
+  private async processUserEveningKaiwa(
+    user: User,
+    now: Date,
+    summary: SchedulerTickSummary,
+  ): Promise<void> {
+    if (!this.sender.sendDailyEveningKaiwaPrompt) {
+      return;
+    }
+
+    const { localDateUtc, localHHMM } = getLocalDateParts(now, user.timezone);
+    if (!isWithinDeliveryWindow(localHHMM, user.dailyKaiwaTime, "23:30")) {
+      return;
+    }
+
+    const existing = await this.prisma.dailyDelivery.findUnique({
+      where: {
+        userId_deliveryType_deliveryDate: {
+          userId: user.id,
+          deliveryType: DeliveryType.DAILY_KAIWA,
+          deliveryDate: localDateUtc,
+        },
+      },
+    });
+
+    if (existing) {
+      if (existing.transportStatus === TransportStatus.SENT || existing.retryCount >= MAX_RETRIES) {
+        return;
+      }
+      summary.retriedDeliveries += 1;
+      await this.dispatchEveningAndRecord(user, existing.id, summary);
+      return;
+    }
+
+    let createdId: string | null = null;
+    try {
+      const created = await this.prisma.dailyDelivery.create({
+        data: {
+          userId: user.id,
+          deliveryType: DeliveryType.DAILY_KAIWA,
+          deliveryDate: localDateUtc,
+          transportStatus: TransportStatus.PENDING,
+          learningStatus: LearningStatus.NOT_STARTED,
+          metadata: {
+            track: user.preferredKaiwaTrack,
+            phase: user.learningPhase,
+          },
+        },
+        select: { id: true },
+      });
+      createdId = created.id;
+      summary.createdDeliveries += 1;
+    } catch (err) {
+      if (isPrismaUniqueError(err)) {
+        return;
+      }
+      throw err;
+    }
+
+    if (createdId) {
+      await this.dispatchEveningAndRecord(user, createdId, summary);
+    }
+  }
+
+  private async dispatchMorningAndRecord(
     user: User,
     deliveryId: string,
     deliveryType: DeliveryType,
@@ -203,7 +289,6 @@ export class SchedulerService {
     });
 
     if (itemCount === 0 && dueReviewCount === 0) {
-      // Nothing new in current phase and nothing due -> mark completed silently without spamming
       await this.prisma.dailyDelivery.update({
         where: { id: deliveryId },
         data: {
@@ -238,7 +323,49 @@ export class SchedulerService {
       summary.sentDeliveries += 1;
     } catch (err) {
       const errMessage = err instanceof Error ? err.message : String(err);
-      this.logger.error({ err, userId: user.id, deliveryId }, "Failed sending daily delivery");
+      this.logger.error({ err, userId: user.id, deliveryId }, "Failed sending morning delivery");
+
+      await this.prisma.dailyDelivery.update({
+        where: { id: deliveryId },
+        data: {
+          transportStatus: TransportStatus.FAILED,
+          retryCount: { increment: 1 },
+          lastError: errMessage.slice(0, 500),
+        },
+      });
+      summary.failedDeliveries += 1;
+    }
+  }
+
+  private async dispatchEveningAndRecord(
+    user: User,
+    deliveryId: string,
+    summary: SchedulerTickSummary,
+  ): Promise<void> {
+    if (!this.sender.sendDailyEveningKaiwaPrompt) return;
+
+    try {
+      const sent = await this.sender.sendDailyEveningKaiwaPrompt({
+        deliveryId,
+        telegramId: user.telegramId,
+        preferredTrack: user.preferredKaiwaTrack,
+        phase: user.learningPhase,
+      });
+
+      await this.prisma.dailyDelivery.update({
+        where: { id: deliveryId },
+        data: {
+          transportStatus: TransportStatus.SENT,
+          telegramChatId: sent.chatId,
+          telegramMessageId: sent.messageId,
+          sentAt: new Date(),
+          lastError: null,
+        },
+      });
+      summary.sentDeliveries += 1;
+    } catch (err) {
+      const errMessage = err instanceof Error ? err.message : String(err);
+      this.logger.error({ err, userId: user.id, deliveryId }, "Failed sending evening Kaiwa prompt");
 
       await this.prisma.dailyDelivery.update({
         where: { id: deliveryId },

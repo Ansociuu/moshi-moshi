@@ -3,8 +3,11 @@ import { BOT_COMMANDS, createMoshiBot, createTelegramDailySender } from "./bot/b
 import { parseEnv } from "./config/env.js";
 import { disconnectPrisma, getPrisma } from "./db/prisma.js";
 import { createLogger } from "./lib/logger.js";
+import { AiQuotaService } from "./modules/ai/ai-quota.service.js";
+import { GeminiAiProvider } from "./modules/ai/gemini.provider.js";
 import { AudioService } from "./modules/audio/audio.service.js";
 import { EdgeTtsProvider } from "./modules/audio/edge-tts.provider.js";
+import { KaiwaService } from "./modules/kaiwa/kaiwa.service.js";
 import { KanjiService } from "./modules/kanji/kanji.service.js";
 import { SchedulerService } from "./modules/scheduler/scheduler.service.js";
 import { SrsService } from "./modules/srs/srs.service.js";
@@ -27,6 +30,16 @@ async function bootstrap(): Promise<void> {
   const ttsProvider = new EdgeTtsProvider(env.TTS_VOICE_FEMALE);
   const audioService = new AudioService(prisma, ttsProvider, logger, env.TTS_VOICE_FEMALE);
 
+  let kaiwaService: KaiwaService | undefined;
+  if (env.GEMINI_API_KEY) {
+    const aiProvider = new GeminiAiProvider(env.GEMINI_API_KEY, env.GEMINI_MODEL, logger);
+    const aiQuotaService = new AiQuotaService(prisma);
+    kaiwaService = new KaiwaService(prisma, aiProvider, aiQuotaService, logger);
+    logger.info({ model: env.GEMINI_MODEL }, "Gemini AI provider initialized for Kaiwa & Shadowing");
+  } else {
+    logger.warn("GEMINI_API_KEY not configured — /kaiwa and /shadow will stay inactive");
+  }
+
   const bot = createMoshiBot({
     botToken: env.BOT_TOKEN,
     prisma,
@@ -38,6 +51,7 @@ async function bootstrap(): Promise<void> {
     vocabService,
     srsService,
     audioService,
+    kaiwaService,
   });
 
   const dailySender = createTelegramDailySender(bot);

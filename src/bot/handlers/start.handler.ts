@@ -71,27 +71,4 @@ export function registerStartAndProgressHandlers(
     const stats = await deps.usersService.getRoadmapStats(user.id);
     await safeEditOrReplyHtml(ctx, renderRoadmapMessage(stats), homeActionKeyboard());
   });
-
-  bot.command("kaiwa", async (ctx) => {
-    await ctx.reply(
-      [
-        `💬 <b>Micro-Kaiwa Voice &amp; Text (Bước 2)</b>`,
-        ``,
-        `Tính năng luyện nói AI (IT Nhật Bản + Đời sống, hỗ trợ tin nhắn thoại Telegram &amp; Recap Card) sẽ được kích hoạt ngay ở <b>Bước 2</b>!`,
-        `Hiện tại hãy dùng /sweep, /vocab và /review để nạp sẵn vốn từ đưa vào Kaiwa nhé 🌸`,
-      ].join("\n"),
-      { parse_mode: "HTML", reply_markup: homeActionKeyboard() },
-    );
-  });
-
-  bot.command("shadow", async (ctx) => {
-    await ctx.reply(
-      [
-        `🎙️ <b>Shadowing 1 phút (Bước 2)</b>`,
-        ``,
-        `Tính năng luyện phát âm &amp; ngữ điệu theo câu công sở IT Nhật sẽ mở ở <b>Bước 2</b> cùng Gemini Voice nhé 🌸`,
-      ].join("\n"),
-      { parse_mode: "HTML", reply_markup: homeActionKeyboard() },
-    );
-  });
 }

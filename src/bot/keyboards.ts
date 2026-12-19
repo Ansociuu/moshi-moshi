@@ -1,5 +1,6 @@
 import { DeliveryType, KaiwaTrack, LearningPhase, ReviewRating, type User } from "@prisma/client";
 import { InlineKeyboard } from "grammy";
+import type { GuidedChoice, SaveablePhrase } from "../modules/ai/ai.schemas.js";
 import type { FsrsIntervalPreview } from "../modules/srs/fsrs.engine.js";
 import { cb } from "./callback-data.js";
 
@@ -18,6 +19,9 @@ export function homeActionKeyboard(): InlineKeyboard {
     .text("📘 Học từ mới (/vocab)", cb.launch("vocab"))
     .row()
     .text("🧠 Ôn FSRS (/review)", cb.launch("review"))
+    .text("💬 Luyện Kaiwa (/kaiwa)", cb.launch("kaiwa"))
+    .row()
+    .text("🎙️ Shadowing 1p", cb.launch("shadow"))
     .text("🗺️ Lộ trình (/roadmap)", cb.launch("roadmap"));
 }
 
@@ -131,6 +135,11 @@ export function settingsKeyboard(user: User): InlineKeyboard {
           ? KaiwaTrack.DAILY_LIFE
           : KaiwaTrack.IT_ENGINEERING,
       ),
+    )
+    .row()
+    .text(
+      user.hideKaiwaTextFirst ? "🎧 Ẩn chữ Kaiwa: BẬT" : "🎧 Ẩn chữ Kaiwa: TẮT",
+      cb.settingHideKaiwaText(!user.hideKaiwaTextFirst),
     );
 }
 
@@ -149,4 +158,88 @@ export function morningDeliveryKeyboard(
     kb.text(`🧠 Ôn FSRS (${dueReviewCount} đến hạn)`, cb.launch("review"));
   }
   return kb;
+}
+
+export function eveningKaiwaDeliveryKeyboard(preferredTrack: KaiwaTrack): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("💬 Bắt đầu Kaiwa ngay", cb.kaiwaStart(preferredTrack))
+    .row()
+    .text("🎙️ Shadowing 1 phút", cb.launch("shadow"))
+    .text("🎯 Chọn chủ đề khác", cb.launch("kaiwa"));
+}
+
+export function kaiwaTrackPickerKeyboard(): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("💻 IT & Kỹ sư phần mềm (朝会 / PR / 障害)", cb.kaiwaStart(KaiwaTrack.IT_ENGINEERING))
+    .row()
+    .text("🏢 Công sở & Kính ngữ (報連相 / 有給)", cb.kaiwaStart(KaiwaTrack.OFFICE_KEIGO))
+    .row()
+    .text("🇯🇵 Đời sống Nhật Bản (区役所 / 病院 / 銀行)", cb.kaiwaStart(KaiwaTrack.DAILY_LIFE));
+}
+
+export function kaiwaTurnKeyboard(hideText: boolean): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  if (hideText) {
+    kb.text("👀 Hiện chữ Nhật", cb.kaiwaRevealText()).text("🔊 Nghe lại", cb.kaiwaAudio()).row();
+  } else {
+    kb.text("🔊 Nghe lại", cb.kaiwaAudio()).row();
+  }
+  kb.text("💡 Gợi ý", cb.kaiwaHint())
+    .text("🔘 Chọn nhanh", cb.kaiwaGuide())
+    .row()
+    .text("⏭️ Kết thúc & xem Recap", cb.kaiwaEnd());
+  return kb;
+}
+
+const CHOICE_BADGES = ["1️⃣", "2️⃣", "3️⃣", "4️⃣"];
+
+export function kaiwaGuidedChoicesKeyboard(
+  choices: ReadonlyArray<GuidedChoice | string>,
+): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  choices.forEach((_choice, idx) => {
+    const badge = CHOICE_BADGES[idx] ?? `${idx + 1}.`;
+    kb.text(`${badge} Chọn câu ${idx + 1}`, cb.kaiwaPick(idx));
+    if (choices.length <= 3) {
+      // Keep 2-3 compact buttons neatly on one row
+      return;
+    }
+    if (idx % 2 === 1) {
+      kb.row();
+    }
+  });
+  kb.row()
+    .text("💡 Xem ngữ pháp", cb.kaiwaHint())
+    .text("⏭️ Kết thúc & Recap", cb.kaiwaEnd());
+  return kb;
+}
+
+export function kaiwaRecapKeyboard(
+  phrases: SaveablePhrase[],
+  savedIndexes: number[],
+): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  const savedSet = new Set(savedIndexes);
+
+  phrases.forEach((p, idx) => {
+    if (savedSet.has(idx)) {
+      kb.text(`✅ Đã lưu: ${p.word}`, cb.kaiwaSavePhrase(idx)).row();
+    } else {
+      kb.text(`+ Lưu vào SRS: ${p.word}`, cb.kaiwaSavePhrase(idx)).row();
+    }
+  });
+
+  kb.text("💬 Luyện Kaiwa mới", cb.launch("kaiwa"))
+    .text("🎙️ Shadowing 1p", cb.launch("shadow"))
+    .row()
+    .text("🧠 Ôn FSRS", cb.launch("review"));
+  return kb;
+}
+
+export function shadowingKeyboard(): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("🔊 Nghe lại mẫu", cb.shadowAudio())
+    .text("⏭️ Câu khác", cb.shadowNew())
+    .row()
+    .text("✅ Xong hôm nay", cb.shadowStop());
 }

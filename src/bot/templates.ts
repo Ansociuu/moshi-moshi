@@ -1,5 +1,15 @@
 import { DeliveryType, KaiwaTrack, LearningPhase, QuizType, type User } from "@prisma/client";
 import { escapeHtml } from "../lib/html.js";
+import type { TargetVocabPromptItem } from "../modules/ai/ai.provider.js";
+import type {
+  GuidedChoice,
+  KaiwaHintItem,
+  KaiwaOpeningOutput,
+  KaiwaRecapOutput,
+  KaiwaTurnOutput,
+  ShadowingEvalOutput,
+  ShadowingPromptOutput,
+} from "../modules/ai/ai.schemas.js";
 import type { VocabCardDetail } from "../modules/vocab/vocab.service.js";
 import type { RoadmapStats } from "../modules/users/users.service.js";
 
@@ -45,8 +55,8 @@ export function renderHelpMessage(): string {
     `• /review — Ôn tập thông minh FSRS (giới hạn chống ngợp)`,
     `• /roadmap — Xem tiến độ N5→N2 &amp; đếm ngược ngày thi`,
     `• /settings — Đổi giai đoạn, số thẻ/ngày, bật/tắt Romaji`,
-    `• /kaiwa — Luyện nói Micro-Kaiwa Voice &amp; Text <i>(Bước 2)</i>`,
-    `• /shadow — Luyện phát âm Shadowing 1 phút <i>(Bước 2)</i>`,
+    `• /kaiwa — Luyện nói Micro-Kaiwa Voice &amp; Text (IT &amp; Đời sống Nhật)`,
+    `• /shadow — Luyện phát âm Shadowing 1 phút bằng giọng nói`,
     `• /delete_me — Xóa toàn bộ dữ liệu tài khoản`,
     ``,
     `<i>Nhớ nhé: bỏ lỡ một ngày cũng không sao, mình không bao giờ dồn bài đâu ✨</i>`,
@@ -350,6 +360,7 @@ export function renderSettingsMessage(user: User): string {
     `• Số từ mới/ngày: <b>${user.dailyNewLimit}</b> · Quét/lượt: <b>${user.dailySweepLimit}</b>`,
     `• Giới hạn ôn FSRS/phiên: <b>${user.dailyReviewCap} thẻ</b>`,
     `• Hiển thị Romaji: <b>${user.showRomaji ? "Đang bật" : "Đang ẩn (Khuyên dùng)"}</b>`,
+    `• Nghe Kaiwa trước (ẩn chữ Nhật): <b>${user.hideKaiwaTextFirst ? "Đang bật (Thử thách nghe)" : "Đang tắt"}</b>`,
     `• Chủ đề Kaiwa ưu tiên: <b>${escapeHtml(TRACK_LABELS[user.preferredKaiwaTrack])}</b>`,
     `• Lịch đẩy tự động: Sáng <code>${escapeHtml(user.dailyVocabTime)}</code> · Tối <code>${escapeHtml(user.dailyKaiwaTime)}</code> (${escapeHtml(user.timezone)})`,
     ``,
@@ -384,4 +395,236 @@ export function renderMorningDeliveryMessage(params: {
   lines.push(`<i>毎日少しずつ — Khi nào rảnh vài phút, bấm nút bên dưới để bắt đầu nhé 🌸</i>`);
 
   return lines.join("\n");
+}
+
+export function renderEveningKaiwaDeliveryMessage(track: KaiwaTrack): string {
+  return [
+    `こんばんは！🌙 <b>Đến giờ luyện phản xạ Kaiwa buổi tối rồi!</b>`,
+    ``,
+    `💬 Hôm nay mình thử một tình huống ngắn <b>3–4 lượt thoại</b> chủ đề <b>${escapeHtml(TRACK_LABELS[track])}</b> nhé (mất khoảng 3 phút).`,
+    `🎙️ Bạn có thể nhấn giữ nút <b>Mic Telegram để nói trực tiếp</b>, gõ chữ, hoặc bấm <b>Chọn nhanh</b> khi đang bận tay.`,
+    ``,
+    `<i>毎日少しずつ — Sẵn sàng thì bấm nút bên dưới nhé 🌸</i>`,
+  ].join("\n");
+}
+
+export function renderKaiwaTrackPicker(preferredTrack: KaiwaTrack): string {
+  return [
+    `💬 <b>Micro-Kaiwa Voice &amp; Text (3–4 lượt thoại)</b>`,
+    ``,
+    `Moshi Moshi sẽ tự động gài <b>2–3 từ vựng vừa học hoặc hay quên trong SRS</b> vào tình huống thực tế.`,
+    `• Chủ đề mặc định hiện tại: <b>${escapeHtml(TRACK_LABELS[preferredTrack])}</b>`,
+    ``,
+    `Chọn chủ đề bạn muốn luyện ngay bây giờ:`,
+  ].join("\n");
+}
+
+export function renderKaiwaOpeningCard(params: {
+  opening: KaiwaOpeningOutput;
+  targetWords: TargetVocabPromptItem[];
+  maxTurns: number;
+  hideText: boolean;
+}): string {
+  const { opening, targetWords, maxTurns, hideText } = params;
+  const lines = [
+    `💬 <b>${escapeHtml(opening.scenarioTitle)}</b> · <i>Lượt 1/${maxTurns}</i>`,
+    ``,
+    `🎬 <b>Bối cảnh:</b> ${escapeHtml(opening.scenarioBriefVi)}`,
+    `👤 <b>Đối phương:</b> ${escapeHtml(opening.aiRoleDesc)}`,
+  ];
+
+  if (targetWords.length > 0) {
+    const chips = targetWords
+      .map((w) => `<code>${escapeHtml(w.word)}</code> (${escapeHtml(w.meaningVi)})`)
+      .join(" · ");
+    lines.push(`🎯 <b>Từ mục tiêu:</b> ${chips}`);
+  }
+
+  lines.push(``);
+  lines.push(`━━━━━━━━━━━━━━`);
+
+  if (hideText) {
+    lines.push(`🎧 <b>Chế độ thử thách nghe:</b> Hãy nghe audio bên dưới rồi trả lời nhé!`);
+    lines.push(`<i>(Bấm "👀 Hiện chữ Nhật" nếu muốn xem phụ đề)</i>`);
+  } else {
+    lines.push(`🗣️ <b>Đối phương nói:</b>`);
+    lines.push(`<b>${escapeHtml(opening.openingJp)}</b>`);
+    lines.push(`<i>(${escapeHtml(opening.openingVi)})</i>`);
+  }
+
+  lines.push(``);
+  lines.push(`🎙️ <i>Nhấn giữ nút Mic Telegram để nói tiếng Nhật, hoặc gõ câu trả lời của bạn!</i>`);
+
+  return lines.join("\n");
+}
+
+export function renderKaiwaTurnCard(params: {
+  scenarioTitle: string;
+  turnNumber: number;
+  maxTurns: number;
+  output: KaiwaTurnOutput;
+  newlyUsedWords: string[];
+  wasVoice: boolean;
+  hideText: boolean;
+  completed: boolean;
+}): string {
+  const {
+    scenarioTitle,
+    turnNumber,
+    maxTurns,
+    output,
+    newlyUsedWords,
+    wasVoice,
+    hideText,
+    completed,
+  } = params;
+
+  const lines = [
+    `💬 <b>${escapeHtml(scenarioTitle)}</b> · <i>Lượt ${turnNumber}/${maxTurns}</i>`,
+    ``,
+    `${wasVoice ? "🎙️ <b>Bạn nói:</b>" : "✍️ <b>Bạn trả lời:</b>"} ${escapeHtml(output.transcriptJp)}`,
+    `🇻🇳 <b>Nghĩa:</b> <i>${escapeHtml(output.transcriptVi)}</i>`,
+    `✨ <b>Nhận xét:</b> ${escapeHtml(output.feedbackVi)}`,
+  ];
+
+  if (output.naturalSuggestionJp) {
+    lines.push(`💡 <b>Tự nhiên kiểu Nhật:</b> <code>${escapeHtml(output.naturalSuggestionJp)}</code>`);
+    if (output.naturalSuggestionVi) {
+      lines.push(`   <i>→ ${escapeHtml(output.naturalSuggestionVi)}</i>`);
+    }
+  }
+
+  if (newlyUsedWords.length > 0) {
+    lines.push(
+      `🎯 <b>Đã dùng chuẩn từ mục tiêu:</b> ${newlyUsedWords.map((w) => `<code>${escapeHtml(w)}</code>`).join(", ")} ✨`,
+    );
+  }
+
+  lines.push(``);
+  lines.push(`━━━━━━━━━━━━━━`);
+
+  if (hideText && !completed) {
+    lines.push(`🎧 <b>Đối phương đã phản hồi bằng audio bên dưới!</b>`);
+    lines.push(`<i>(Bấm "👀 Hiện chữ Nhật" nếu cần xem phụ đề)</i>`);
+  } else {
+    lines.push(`🗣️ <b>Đối phương đáp:</b>`);
+    lines.push(`<b>${escapeHtml(output.botReplyJp)}</b>`);
+    lines.push(`<i>(${escapeHtml(output.botReplyVi)})</i>`);
+  }
+
+  if (!completed) {
+    lines.push(``);
+    lines.push(`🎙️ <i>Tiếp tục gửi Voice hoặc gõ tiếng Nhật cho lượt kế tiếp nhé!</i>`);
+  }
+
+  return lines.join("\n");
+}
+
+const NUMBER_BADGES = ["1️⃣", "2️⃣", "3️⃣", "4️⃣"];
+
+export function renderKaiwaHintsMessage(hints: ReadonlyArray<KaiwaHintItem | string>): string {
+  const lines = [`💡 <b>Gợi ý ngữ pháp &amp; cách đặt câu</b>`];
+
+  hints.forEach((item, idx) => {
+    const badge = NUMBER_BADGES[idx] ?? `${idx + 1}.`;
+    lines.push(``);
+    if (typeof item === "string") {
+      lines.push(`${badge} ${escapeHtml(item)}`);
+      return;
+    }
+
+    lines.push(`${badge} <b>Khung mẫu:</b> <code>${escapeHtml(item.patternJp)}</code>`);
+    lines.push(`📐 <b>Ngữ pháp:</b> ${escapeHtml(item.grammarVi)}`);
+    lines.push(`💬 <b>Câu mẫu:</b> <b>${escapeHtml(item.sampleJp)}</b>`);
+    lines.push(`📖 <code>${escapeHtml(item.sampleReading)}</code>`);
+    lines.push(`🇻🇳 <i>${escapeHtml(item.sampleVi)}</i>`);
+  });
+
+  lines.push(``);
+  lines.push(`<i>🎙️ Mẹo: Bạn cứ thay từ vào khung mẫu trên rồi nhấn giữ Mic đọc thử hoặc gõ lại nhé 🌸</i>`);
+  return lines.join("\n");
+}
+
+export function renderKaiwaGuidedChoicesMessage(
+  choices: ReadonlyArray<GuidedChoice | string>,
+): string {
+  const lines = [`🔘 <b>Chọn nhanh câu trả lời (hoặc tự đọc theo bằng Mic nhé!)</b>`];
+
+  choices.forEach((choice, idx) => {
+    const badge = NUMBER_BADGES[idx] ?? `${idx + 1}.`;
+    lines.push(``);
+    if (typeof choice === "string") {
+      lines.push(`${badge} <b>${escapeHtml(choice)}</b>`);
+      return;
+    }
+
+    lines.push(`${badge} <b>${escapeHtml(choice.jp)}</b>`);
+    lines.push(`📖 <code>${escapeHtml(choice.reading)}</code>`);
+    lines.push(`🇻🇳 <i>${escapeHtml(choice.vi)}</i>`);
+    lines.push(`🏷️ <i>${escapeHtml(choice.nuanceVi)}</i>`);
+  });
+
+  lines.push(``);
+  lines.push(`<i>👇 Bấm nút bên dưới để chọn nhanh câu tương ứng nhé 🌸</i>`);
+  return lines.join("\n");
+}
+
+export function renderKaiwaRecapCard(recap: KaiwaRecapOutput): string {
+  const lines = [
+    `🎉 <b>Recap Card — Tổng kết Kaiwa</b> ✨`,
+    ``,
+    `🌸 ${escapeHtml(recap.summaryVi)}`,
+    `👏 <b>Điểm mạnh:</b> ${escapeHtml(recap.strengthVi)}`,
+    `💎 <b>Mẹo nhớ hôm nay:</b> ${escapeHtml(recap.keyTakeawayVi)}`,
+  ];
+
+  if (recap.saveablePhrases.length > 0) {
+    lines.push(``);
+    lines.push(`📌 <b>Cụm từ đắt giá (bấm nút bên dưới để lưu 1 chạm vào SRS):</b>`);
+    for (const p of recap.saveablePhrases) {
+      const hv = p.hanViet ? ` [${escapeHtml(p.hanViet)}]` : "";
+      lines.push(
+        `  • <b>${escapeHtml(p.word)}</b>（${escapeHtml(p.reading)}）${hv}: ${escapeHtml(p.meaningVi)}`,
+      );
+    }
+  }
+
+  return lines.join("\n");
+}
+
+export function renderShadowingCard(prompt: ShadowingPromptOutput): string {
+  return [
+    `🎙️ <b>Shadowing 1 phút — Luyện miệng &amp; ngữ điệu</b>`,
+    ``,
+    `📌 <b>Ngữ cảnh:</b> ${escapeHtml(prompt.contextVi)}`,
+    ``,
+    `🗣️ <b>${escapeHtml(prompt.sentenceJp)}</b>`,
+    `📖 <code>${escapeHtml(prompt.sentenceReading)}</code>`,
+    `🇻🇳 <i>${escapeHtml(prompt.sentenceVi)}</i>`,
+    ``,
+    `💡 <b>Chú ý phát âm:</b> ${escapeHtml(prompt.pronunciationTipVi)}`,
+    ``,
+    `🎧 <i>Nghe audio mẫu bên dưới rồi nhấn giữ nút Mic đọc nhại lại câu trên nhé!</i>`,
+  ].join("\n");
+}
+
+export function renderShadowingResultCard(evalRes: ShadowingEvalOutput): string {
+  const badge =
+    evalRes.scoreLabel === "EXCELLENT"
+      ? "🌟 Xuất sắc!"
+      : evalRes.scoreLabel === "GOOD"
+        ? "✨ Rất tốt!"
+        : "🌸 Đang tiến bộ!";
+
+  return [
+    `🎙️ <b>Kết quả Shadowing</b> · <b>${badge}</b>`,
+    ``,
+    `👂 <b>Moshi Moshi nghe được:</b> <code>${escapeHtml(evalRes.heardJp)}</code>`,
+    `👏 <b>Điểm tốt:</b> ${escapeHtml(evalRes.praiseVi)}`,
+    `💡 <b>Góp ý nhỏ:</b> ${escapeHtml(evalRes.fixTipVi)}`,
+    ``,
+    evalRes.retryRecommended
+      ? `<i>Bạn gửi thêm 1 đoạn voice thử lại ngay câu này hoặc bấm "Câu khác" nhé 🌸</i>`
+      : `<i>Đọc mượt rồi! Bạn có thể bấm "Câu khác" để luyện tiếp hoặc nghỉ ngơi ✨</i>`,
+  ].join("\n");
 }

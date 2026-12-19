@@ -1,6 +1,11 @@
 import { JlptLevel, VocabDomain } from "@prisma/client";
 import { describe, expect, it } from "vitest";
-import { renderVocabCard } from "../src/bot/templates.js";
+import {
+  renderKaiwaGuidedChoicesMessage,
+  renderKaiwaHintsMessage,
+  renderKaiwaTurnCard,
+  renderVocabCard,
+} from "../src/bot/templates.js";
 import { escapeHtml } from "../src/lib/html.js";
 import type { VocabCardDetail } from "../src/modules/vocab/vocab.service.js";
 
@@ -74,5 +79,61 @@ describe("HTML Templates & Kanji Han Viet Rendering (TC-04)", () => {
     });
 
     expect(html).toContain("kakunin");
+  });
+
+  it("renders detailed Kaiwa grammar hints, translated guided choices, and turn transcriptVi safely", () => {
+    const hintsHtml = renderKaiwaHintsMessage([
+      {
+        patternJp: "<A>は終わりましたが、今<B>を確認中です。",
+        grammarVi: "Dùng ～は終わりました + が để nối ý đối lập nhẹ.",
+        sampleJp: "実装は終わりましたが、今テストを確認中です。",
+        sampleReading: "じっそうはおわりましたが、いまてすとをかくにんちゅうです。",
+        sampleVi: "Implement đã xong, giờ mình đang kiểm tra test ạ.",
+      },
+      "Legacy plain hint <safe>",
+    ]);
+    expect(hintsHtml).toContain("&lt;A&gt;は終わりましたが");
+    expect(hintsHtml).toContain("Ngữ pháp:");
+    expect(hintsHtml).toContain("じっそうはおわりましたが");
+    expect(hintsHtml).toContain("Legacy plain hint &lt;safe&gt;");
+
+    const choicesHtml = renderKaiwaGuidedChoicesMessage([
+      {
+        jp: "今確認中です。",
+        reading: "いまかくにんちゅうです。",
+        vi: "Hiện mình đang kiểm tra ạ.",
+        nuanceVi: "Lịch sự công sở",
+      },
+    ]);
+    expect(choicesHtml).toContain("今確認中です。");
+    expect(choicesHtml).toContain("いまかくにんちゅうです。");
+    expect(choicesHtml).toContain("Hiện mình đang kiểm tra ạ.");
+    expect(choicesHtml).toContain("Lịch sự công sở");
+
+    const turnHtml = renderKaiwaTurnCard({
+      scenarioTitle: "Họp sáng",
+      turnNumber: 1,
+      maxTurns: 4,
+      output: {
+        transcriptJp: "今確認中です。",
+        transcriptVi: "Hiện mình đang kiểm tra ạ.",
+        usedTargetWords: ["確認"],
+        isUnderstandable: true,
+        feedbackVi: "Dùng đúng mẫu rồi!",
+        naturalSuggestionJp: "ただいま確認中です。",
+        naturalSuggestionVi: "Hiện tại tôi đang xác nhận ạ.",
+        shouldEnd: false,
+        botReplyJp: "承知しました。",
+        botReplyVi: "Tôi rõ rồi.",
+        hints: [],
+        guidedChoices: [],
+      },
+      newlyUsedWords: ["確認"],
+      wasVoice: false,
+      hideText: false,
+      completed: false,
+    });
+    expect(turnHtml).toContain("Hiện mình đang kiểm tra ạ.");
+    expect(turnHtml).toContain("Hiện tại tôi đang xác nhận ạ.");
   });
 });
