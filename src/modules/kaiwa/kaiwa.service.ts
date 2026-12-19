@@ -46,7 +46,6 @@ export interface KaiwaTurnProcessResult {
   turnOutput: KaiwaTurnOutput;
   newlyUsedWords: string[];
   completed: boolean;
-  recap?: KaiwaRecapOutput;
 }
 
 export function resolveKaiwaJlptLevel(user: User): JlptLevel {
@@ -133,13 +132,12 @@ export class KaiwaService {
     user: User,
     options: { track?: KaiwaTrack; deliveryId?: string; maxTurns?: number } = {},
   ): Promise<StartedKaiwaSession> {
-    await this.aiQuotaService.assertWithinQuota(user.id, user.timezone, user.dailyAiQuota);
-
     const track = options.track ?? user.preferredKaiwaTrack;
     const jlptLevel = resolveKaiwaJlptLevel(user);
     const maxTurns = options.maxTurns ?? 4;
 
-    const [recentSessions, targetWords] = await Promise.all([
+    const [, recentSessions, targetWords] = await Promise.all([
+      this.aiQuotaService.assertWithinQuota(user.id, user.timezone, user.dailyAiQuota),
       this.prisma.kaiwaSession.findMany({
         where: { userId: user.id },
         orderBy: { startedAt: "desc" },
@@ -166,54 +164,56 @@ export class KaiwaService {
       maxTurns,
     });
 
-    await this.aiQuotaService.recordUsage({
-      userId: user.id,
-      timezone: user.timezone,
-      feature: "kaiwa_init",
-      usage: aiResult.usage,
-    });
+    // Record usage + create new session concurrently to shave a Neon round-trip
+    const [, created] = await Promise.all([
+      this.aiQuotaService.recordUsage({
+        userId: user.id,
+        timezone: user.timezone,
+        feature: "kaiwa_init",
+        usage: aiResult.usage,
+      }),
+      // Abandon any previously hanging ACTIVE sessions for this user and create new session in short tx
+      this.prisma.$transaction(async (tx) => {
+        await tx.kaiwaSession.updateMany({
+          where: { userId: user.id, status: KaiwaSessionStatus.ACTIVE },
+          data: { status: KaiwaSessionStatus.ABANDONED, completedAt: new Date() },
+        });
 
-    // Abandon any previously hanging ACTIVE sessions for this user and create new session in short tx
-    const created = await this.prisma.$transaction(async (tx) => {
-      await tx.kaiwaSession.updateMany({
-        where: { userId: user.id, status: KaiwaSessionStatus.ACTIVE },
-        data: { status: KaiwaSessionStatus.ABANDONED, completedAt: new Date() },
-      });
-
-      return tx.kaiwaSession.create({
-        data: {
-          userId: user.id,
-          deliveryId: options.deliveryId ?? null,
-          track,
-          mode: KaiwaMode.VOICE_FIRST,
-          jlptLevel,
-          scenarioCode: aiResult.data.scenarioCode,
-          scenarioTitle: aiResult.data.scenarioTitle,
-          scenarioBriefVi: aiResult.data.scenarioBriefVi,
-          aiRoleDesc: aiResult.data.aiRoleDesc,
-          targetVocabIds: targetWords.map((w) => w.id),
-          usedVocabIds: [],
-          maxTurns,
-          currentTurn: 0,
-          status: KaiwaSessionStatus.ACTIVE,
-          turns: {
-            create: {
-              turnNumber: 0,
-              role: TurnRole.BOT,
-              inputType: TurnInputType.TEXT,
-              contentJp: aiResult.data.openingJp,
-              contentVi: aiResult.data.openingVi,
-              hintsJson: {
-                hints: aiResult.data.hints,
-                guidedChoices: aiResult.data.guidedChoices,
-              } as Prisma.InputJsonValue,
-              tokensUsed: aiResult.usage.inputTokens + aiResult.usage.outputTokens,
+        return tx.kaiwaSession.create({
+          data: {
+            userId: user.id,
+            deliveryId: options.deliveryId ?? null,
+            track,
+            mode: KaiwaMode.VOICE_FIRST,
+            jlptLevel,
+            scenarioCode: aiResult.data.scenarioCode,
+            scenarioTitle: aiResult.data.scenarioTitle,
+            scenarioBriefVi: aiResult.data.scenarioBriefVi,
+            aiRoleDesc: aiResult.data.aiRoleDesc,
+            targetVocabIds: targetWords.map((w) => w.id),
+            usedVocabIds: [],
+            maxTurns,
+            currentTurn: 0,
+            status: KaiwaSessionStatus.ACTIVE,
+            turns: {
+              create: {
+                turnNumber: 0,
+                role: TurnRole.BOT,
+                inputType: TurnInputType.TEXT,
+                contentJp: aiResult.data.openingJp,
+                contentVi: aiResult.data.openingVi,
+                hintsJson: {
+                  hints: aiResult.data.hints,
+                  guidedChoices: aiResult.data.guidedChoices,
+                } as Prisma.InputJsonValue,
+                tokensUsed: aiResult.usage.inputTokens + aiResult.usage.outputTokens,
+              },
             },
           },
-        },
-        select: { id: true },
-      });
-    });
+          select: { id: true },
+        });
+      }),
+    ]);
 
     return {
       sessionId: created.id,
@@ -235,18 +235,19 @@ export class KaiwaService {
       userAudioFileId?: string;
     },
   ): Promise<KaiwaTurnProcessResult> {
-    const session = await this.prisma.kaiwaSession.findFirst({
-      where: { id: sessionId, userId: user.id, status: KaiwaSessionStatus.ACTIVE },
-      include: {
-        turns: { orderBy: [{ turnNumber: "asc" }, { createdAt: "asc" }] },
-      },
-    });
+    const [session] = await Promise.all([
+      this.prisma.kaiwaSession.findFirst({
+        where: { id: sessionId, userId: user.id, status: KaiwaSessionStatus.ACTIVE },
+        include: {
+          turns: { orderBy: [{ turnNumber: "asc" }, { createdAt: "asc" }] },
+        },
+      }),
+      this.aiQuotaService.assertWithinQuota(user.id, user.timezone, user.dailyAiQuota),
+    ]);
 
     if (!session) {
       throw new Error("Active KaiwaSession not found for this user");
     }
-
-    await this.aiQuotaService.assertWithinQuota(user.id, user.timezone, user.dailyAiQuota);
 
     const targetVocabRows =
       session.targetVocabIds.length > 0
@@ -281,13 +282,6 @@ export class KaiwaService {
       userInput: userInputPayload,
     });
 
-    await this.aiQuotaService.recordUsage({
-      userId: user.id,
-      timezone: user.timezone,
-      feature: "kaiwa_turn",
-      usage: aiResult.usage,
-    });
-
     // Map recognized target words back to vocabulary IDs
     const usedWordSet = new Set(aiResult.data.usedTargetWords.map((w) => w.trim()));
     const existingUsedIds = new Set(session.usedVocabIds);
@@ -309,48 +303,51 @@ export class KaiwaService {
     const updatedUsedIds = [...existingUsedIds];
     const shouldComplete = nextTurnNumber >= session.maxTurns || aiResult.data.shouldEnd;
 
-    // Persist user turn + bot reply turn in a short transaction
-    await this.prisma.$transaction([
-      this.prisma.kaiwaTurn.create({
-        data: {
-          sessionId: session.id,
-          turnNumber: nextTurnNumber,
-          role: TurnRole.USER,
-          inputType: input.inputType,
-          contentJp: aiResult.data.transcriptJp,
-          audioFileId: input.userAudioFileId ?? null,
-          feedbackVi: aiResult.data.feedbackVi,
-          naturalSuggestionJp: aiResult.data.naturalSuggestionJp ?? null,
-          tokensUsed: aiResult.usage.inputTokens + aiResult.usage.outputTokens,
-        },
+    // Persist turns + usage log concurrently to shave an extra Neon round-trip
+    await Promise.all([
+      this.aiQuotaService.recordUsage({
+        userId: user.id,
+        timezone: user.timezone,
+        feature: "kaiwa_turn",
+        usage: aiResult.usage,
       }),
-      this.prisma.kaiwaTurn.create({
-        data: {
-          sessionId: session.id,
-          turnNumber: nextTurnNumber,
-          role: TurnRole.BOT,
-          inputType: TurnInputType.TEXT,
-          contentJp: aiResult.data.botReplyJp,
-          contentVi: aiResult.data.botReplyVi,
-          hintsJson: {
-            hints: aiResult.data.hints,
-            guidedChoices: aiResult.data.guidedChoices,
-          } as Prisma.InputJsonValue,
-        },
-      }),
-      this.prisma.kaiwaSession.update({
-        where: { id: session.id },
-        data: {
-          currentTurn: nextTurnNumber,
-          usedVocabIds: updatedUsedIds,
-        },
-      }),
+      this.prisma.$transaction([
+        this.prisma.kaiwaTurn.create({
+          data: {
+            sessionId: session.id,
+            turnNumber: nextTurnNumber,
+            role: TurnRole.USER,
+            inputType: input.inputType,
+            contentJp: aiResult.data.transcriptJp,
+            audioFileId: input.userAudioFileId ?? null,
+            feedbackVi: aiResult.data.feedbackVi,
+            naturalSuggestionJp: aiResult.data.naturalSuggestionJp ?? null,
+            tokensUsed: aiResult.usage.inputTokens + aiResult.usage.outputTokens,
+          },
+        }),
+        this.prisma.kaiwaTurn.create({
+          data: {
+            sessionId: session.id,
+            turnNumber: nextTurnNumber,
+            role: TurnRole.BOT,
+            inputType: TurnInputType.TEXT,
+            contentJp: aiResult.data.botReplyJp,
+            contentVi: aiResult.data.botReplyVi,
+            hintsJson: {
+              hints: aiResult.data.hints,
+              guidedChoices: aiResult.data.guidedChoices,
+            } as Prisma.InputJsonValue,
+          },
+        }),
+        this.prisma.kaiwaSession.update({
+          where: { id: session.id },
+          data: {
+            currentTurn: nextTurnNumber,
+            usedVocabIds: updatedUsedIds,
+          },
+        }),
+      ]),
     ]);
-
-    let recap: KaiwaRecapOutput | undefined;
-    if (shouldComplete) {
-      recap = await this.completeSession(user, session.id);
-    }
 
     return {
       turnNumber: nextTurnNumber,
@@ -358,7 +355,6 @@ export class KaiwaService {
       turnOutput: aiResult.data,
       newlyUsedWords,
       completed: shouldComplete,
-      recap,
     };
   }
 
@@ -372,6 +368,11 @@ export class KaiwaService {
 
     if (!session) {
       throw new Error("KaiwaSession not found");
+    }
+
+    // Idempotency guard: if already completed, return persisted Recap without burning extra Gemini calls
+    if (session.status === KaiwaSessionStatus.COMPLETED && session.recapJson) {
+      return session.recapJson as unknown as KaiwaRecapOutput;
     }
 
     const targetVocabRows =
@@ -388,6 +389,7 @@ export class KaiwaService {
     }));
 
     let recap: KaiwaRecapOutput;
+    let recapUsage: Awaited<ReturnType<AiProvider["generateKaiwaRecap"]>>["usage"] | null = null;
     try {
       await this.aiQuotaService.assertWithinQuota(user.id, user.timezone, user.dailyAiQuota);
       const aiResult = await this.aiProvider.generateKaiwaRecap({
@@ -398,13 +400,8 @@ export class KaiwaService {
         history,
       });
 
-      await this.aiQuotaService.recordUsage({
-        userId: user.id,
-        timezone: user.timezone,
-        feature: "kaiwa_recap",
-        usage: aiResult.usage,
-      });
       recap = aiResult.data;
+      recapUsage = aiResult.usage;
     } catch (err) {
       if (!(err instanceof AiQuotaExceededError)) {
         this.logger.warn({ err, sessionId }, "Falling back to lightweight Kaiwa recap");
@@ -417,14 +414,27 @@ export class KaiwaService {
       };
     }
 
-    await this.prisma.kaiwaSession.update({
-      where: { id: session.id },
-      data: {
-        status: KaiwaSessionStatus.COMPLETED,
-        completedAt: new Date(),
-        recapJson: recap as unknown as Prisma.InputJsonValue,
-      },
-    });
+    const persistOps: Promise<unknown>[] = [
+      this.prisma.kaiwaSession.update({
+        where: { id: session.id },
+        data: {
+          status: KaiwaSessionStatus.COMPLETED,
+          completedAt: new Date(),
+          recapJson: recap as unknown as Prisma.InputJsonValue,
+        },
+      }),
+    ];
+    if (recapUsage) {
+      persistOps.push(
+        this.aiQuotaService.recordUsage({
+          userId: user.id,
+          timezone: user.timezone,
+          feature: "kaiwa_recap",
+          usage: recapUsage,
+        }),
+      );
+    }
+    await Promise.all(persistOps);
 
     return recap;
   }
@@ -500,11 +510,12 @@ export class KaiwaService {
   }
 
   async startShadowing(user: User, track?: KaiwaTrack): Promise<ShadowingPromptOutput> {
-    await this.aiQuotaService.assertWithinQuota(user.id, user.timezone, user.dailyAiQuota);
-
     const chosenTrack = track ?? user.preferredKaiwaTrack;
     const jlptLevel = resolveKaiwaJlptLevel(user);
-    const targets = await this.selectTargetWords(user.id, chosenTrack, 1);
+    const [, targets] = await Promise.all([
+      this.aiQuotaService.assertWithinQuota(user.id, user.timezone, user.dailyAiQuota),
+      this.selectTargetWords(user.id, chosenTrack, 1),
+    ]);
 
     const aiResult = await this.aiProvider.generateShadowingPrompt({
       jlptLevel,

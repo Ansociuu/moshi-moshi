@@ -1,6 +1,6 @@
 import { DeliveryType, KaiwaTrack, LearningPhase, ReviewRating, type User } from "@prisma/client";
 import { InlineKeyboard } from "grammy";
-import type { SaveablePhrase } from "../modules/ai/ai.schemas.js";
+import type { GuidedChoice, SaveablePhrase } from "../modules/ai/ai.schemas.js";
 import type { FsrsIntervalPreview } from "../modules/srs/fsrs.engine.js";
 import { cb } from "./callback-data.js";
 
@@ -191,13 +191,26 @@ export function kaiwaTurnKeyboard(hideText: boolean): InlineKeyboard {
   return kb;
 }
 
-export function kaiwaGuidedChoicesKeyboard(choices: string[]): InlineKeyboard {
+const CHOICE_BADGES = ["1️⃣", "2️⃣", "3️⃣", "4️⃣"];
+
+export function kaiwaGuidedChoicesKeyboard(
+  choices: ReadonlyArray<GuidedChoice | string>,
+): InlineKeyboard {
   const kb = new InlineKeyboard();
-  choices.forEach((choice, idx) => {
-    const label = choice.length > 42 ? `${choice.slice(0, 39)}...` : choice;
-    kb.text(`${idx + 1}. ${label}`, cb.kaiwaPick(idx)).row();
+  choices.forEach((_choice, idx) => {
+    const badge = CHOICE_BADGES[idx] ?? `${idx + 1}.`;
+    kb.text(`${badge} Chọn câu ${idx + 1}`, cb.kaiwaPick(idx));
+    if (choices.length <= 3) {
+      // Keep 2-3 compact buttons neatly on one row
+      return;
+    }
+    if (idx % 2 === 1) {
+      kb.row();
+    }
   });
-  kb.text("⏭️ Kết thúc & xem Recap", cb.kaiwaEnd());
+  kb.row()
+    .text("💡 Xem ngữ pháp", cb.kaiwaHint())
+    .text("⏭️ Kết thúc & Recap", cb.kaiwaEnd());
   return kb;
 }
 

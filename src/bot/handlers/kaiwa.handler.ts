@@ -5,6 +5,7 @@ import type { AppLogger } from "../../lib/logger.js";
 import { downloadTelegramVoice } from "../../lib/telegram-file.js";
 import { AiQuotaExceededError } from "../../modules/ai/ai-quota.service.js";
 import type { VoiceAudioInput } from "../../modules/ai/ai.provider.js";
+import { AiRateLimitedError } from "../../modules/ai/gemini.provider.js";
 import type { AudioService } from "../../modules/audio/audio.service.js";
 import type { KaiwaService } from "../../modules/kaiwa/kaiwa.service.js";
 import type { UsersService } from "../../modules/users/users.service.js";
@@ -18,6 +19,8 @@ import {
   shadowingKeyboard,
 } from "../keyboards.js";
 import {
+  renderKaiwaGuidedChoicesMessage,
+  renderKaiwaHintsMessage,
   renderKaiwaOpeningCard,
   renderKaiwaRecapCard,
   renderKaiwaTrackPicker,
@@ -54,6 +57,14 @@ export function registerKaiwaHandlers(bot: Bot<BotContext>, deps: KaiwaHandlerDe
       await ctx.reply(
         `Hôm nay bạn đã dùng hết <b>${err.used}/${err.limit}</b> lượt AI rồi 🌸 Để tiết kiệm và giữ sức, mình chuyển sang ôn thẻ FSRS hoặc quét lỗ hổng nhé!`,
         { parse_mode: "HTML", reply_markup: homeActionKeyboard() },
+      );
+      return;
+    }
+
+    if (err instanceof AiRateLimitedError) {
+      deps.logger.warn("Gemini API rate limit hit (429) even after retry");
+      await ctx.reply(
+        "Gemini đang hơi bận một chút (giới hạn tốc độ Free Tier) 😅 Bạn đợi khoảng 10 giây rồi gửi lại câu vừa rồi nhé 🌸",
       );
       return;
     }
@@ -222,30 +233,39 @@ export function registerKaiwaHandlers(bot: Bot<BotContext>, deps: KaiwaHandlerDe
         reply_markup: result.completed ? undefined : kaiwaTurnKeyboard(hideNextText),
       });
 
-      // Speak bot's reply aloud
-      try {
-        const audioFileId = await deps.audioService.sendAdhocSpeech(
-          ctx.api,
-          ctx.chat.id,
-          result.turnOutput.botReplyJp,
-          `Kaiwa lượt ${result.turnNumber}`,
-        );
-        if (ctx.session.kaiwa) {
-          ctx.session.kaiwa.lastBotAudioFileId = audioFileId;
+      const chatId = ctx.chat.id;
+      const speakReply = async (): Promise<void> => {
+        try {
+          const audioFileId = await deps.audioService.sendAdhocSpeech(
+            ctx.api,
+            chatId,
+            result.turnOutput.botReplyJp,
+            `Kaiwa lượt ${result.turnNumber}`,
+          );
+          if (ctx.session.kaiwa) {
+            ctx.session.kaiwa.lastBotAudioFileId = audioFileId;
+          }
+        } catch (ttsErr) {
+          deps.logger.warn({ err: ttsErr }, "Edge TTS failed for Kaiwa reply");
         }
-      } catch (ttsErr) {
-        deps.logger.warn({ err: ttsErr }, "Edge TTS failed for Kaiwa reply");
-      }
+      };
 
-      if (result.completed && result.recap) {
+      if (result.completed) {
+        // Run Edge TTS and Gemini Recap generation concurrently so Turn 4 feels 2x faster!
+        const [, recap] = await Promise.all([
+          speakReply(),
+          kaiwaService.completeSession(user, state.sessionId),
+        ]);
         ctx.session.mode = "IDLE";
-        state.saveablePhrases = result.recap.saveablePhrases;
+        state.saveablePhrases = recap.saveablePhrases;
         state.savedPhraseIndexes = [];
 
-        await ctx.reply(renderKaiwaRecapCard(result.recap), {
+        await ctx.reply(renderKaiwaRecapCard(recap), {
           parse_mode: "HTML",
-          reply_markup: kaiwaRecapKeyboard(result.recap.saveablePhrases, []),
+          reply_markup: kaiwaRecapKeyboard(recap.saveablePhrases, []),
         });
+      } else {
+        await speakReply();
       }
     } catch (err) {
       await handleAiError(ctx, err);
@@ -303,21 +323,21 @@ export function registerKaiwaHandlers(bot: Bot<BotContext>, deps: KaiwaHandlerDe
       await ctx.reply("Chưa có gợi ý cho lượt này 🌸 Bạn cứ thử nói ngắn gọn theo ý mình nhé!");
       return;
     }
-    const hintText = [
-      `💡 <b>Gợi ý phản hồi:</b>`,
-      ...state.lastHints.map((h) => `• ${escapeHtml(h)}`),
-    ].join("\n");
-    await ctx.reply(hintText, { parse_mode: "HTML" });
+    await ctx.reply(renderKaiwaHintsMessage(state.lastHints), { parse_mode: "HTML" });
   });
 
   bot.callbackQuery("kw:guide", async (ctx) => {
     await safeAnswerCallback(ctx);
     const state = ctx.session.kaiwa;
-    if (!state || state.lastGuidedChoices.length === 0) {
+    if (ctx.session.mode !== "IN_KAIWA" || !state) {
+      await ctx.reply("Phiên Kaiwa này đã kết thúc rồi 🌸 Bấm /kaiwa để mở tình huống mới nhé!");
+      return;
+    }
+    if (state.lastGuidedChoices.length === 0) {
       await ctx.reply("Lượt này chưa có nút chọn nhanh — bạn thử gửi voice hoặc gõ ngắn nhé 🌸");
       return;
     }
-    await ctx.reply("🔘 <b>Chọn nhanh 1 câu để trả lời (hoặc tự nói vẫn được nhé):</b>", {
+    await ctx.reply(renderKaiwaGuidedChoicesMessage(state.lastGuidedChoices), {
       parse_mode: "HTML",
       reply_markup: kaiwaGuidedChoicesKeyboard(state.lastGuidedChoices),
     });
@@ -327,14 +347,15 @@ export function registerKaiwaHandlers(bot: Bot<BotContext>, deps: KaiwaHandlerDe
     const idx = Number(ctx.match[1]);
     const state = ctx.session.kaiwa;
     const picked = state?.lastGuidedChoices[idx];
-    if (!state || !picked) {
+    if (ctx.session.mode !== "IN_KAIWA" || !state || !picked) {
       await safeAnswerCallback(ctx, "Nút này đã cũ rồi 🌸");
       return;
     }
+    const pickedText = typeof picked === "string" ? picked : picked.jp;
     await safeAnswerCallback(ctx, "Đang gửi phản hồi...");
     await processKaiwaReply(ctx, {
       inputType: TurnInputType.OPTION_CLICK,
-      text: picked,
+      text: pickedText,
     });
   });
 
@@ -377,8 +398,8 @@ export function registerKaiwaHandlers(bot: Bot<BotContext>, deps: KaiwaHandlerDe
     if (!kaiwaService) return;
 
     const state = ctx.session.kaiwa;
-    if (!state) {
-      await safeAnswerCallback(ctx, "Không có phiên Kaiwa nào đang mở 🌸");
+    if (ctx.session.mode !== "IN_KAIWA" || !state) {
+      await safeAnswerCallback(ctx, "Phiên Kaiwa này đã kết thúc rồi 🌸");
       return;
     }
 

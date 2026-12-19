@@ -1,5 +1,20 @@
 import { z } from "zod";
 
+export const KaiwaHintItemSchema = z.object({
+  patternJp: z.string().min(1).max(180),
+  grammarVi: z.string().min(1).max(260),
+  sampleJp: z.string().min(1).max(200),
+  sampleReading: z.string().min(1).max(280),
+  sampleVi: z.string().min(1).max(220),
+});
+
+export const GuidedChoiceSchema = z.object({
+  jp: z.string().min(1).max(200),
+  reading: z.string().min(1).max(280),
+  vi: z.string().min(1).max(220),
+  nuanceVi: z.string().min(1).max(120),
+});
+
 export const KaiwaOpeningOutputSchema = z.object({
   scenarioCode: z.string().min(1).max(80),
   scenarioTitle: z.string().min(1).max(120),
@@ -7,21 +22,23 @@ export const KaiwaOpeningOutputSchema = z.object({
   aiRoleDesc: z.string().min(1).max(180),
   openingJp: z.string().min(1).max(300),
   openingVi: z.string().min(1).max(300),
-  hints: z.array(z.string().min(1).max(180)).min(1).max(3),
-  guidedChoices: z.array(z.string().min(1).max(200)).min(2).max(4),
+  hints: z.array(KaiwaHintItemSchema).min(1).max(3),
+  guidedChoices: z.array(GuidedChoiceSchema).min(2).max(4),
 });
 
 export const KaiwaTurnOutputSchema = z.object({
   transcriptJp: z.string().min(1).max(400),
+  transcriptVi: z.string().min(1).max(320),
   usedTargetWords: z.array(z.string()).default([]),
   isUnderstandable: z.boolean().default(true),
   feedbackVi: z.string().min(1).max(340),
   naturalSuggestionJp: z.string().max(300).nullable().optional(),
+  naturalSuggestionVi: z.string().max(260).nullable().optional(),
   shouldEnd: z.boolean().default(false),
   botReplyJp: z.string().min(1).max(300),
   botReplyVi: z.string().min(1).max(300),
-  hints: z.array(z.string().min(1).max(180)).max(3).default([]),
-  guidedChoices: z.array(z.string().min(1).max(200)).max(4).default([]),
+  hints: z.array(KaiwaHintItemSchema).max(3).default([]),
+  guidedChoices: z.array(GuidedChoiceSchema).max(4).default([]),
 });
 
 export const SaveablePhraseSchema = z.object({
@@ -56,6 +73,8 @@ export const ShadowingEvalOutputSchema = z.object({
   retryRecommended: z.boolean(),
 });
 
+export type KaiwaHintItem = z.infer<typeof KaiwaHintItemSchema>;
+export type GuidedChoice = z.infer<typeof GuidedChoiceSchema>;
 export type KaiwaOpeningOutput = z.infer<typeof KaiwaOpeningOutputSchema>;
 export type KaiwaTurnOutput = z.infer<typeof KaiwaTurnOutputSchema>;
 export type SaveablePhrase = z.infer<typeof SaveablePhraseSchema>;

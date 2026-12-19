@@ -6,7 +6,7 @@ const DOWNLOAD_TIMEOUT_MS = 15_000;
 
 /**
  * Downloads a Telegram voice message (.ogg Opus) into base64 for Gemini multimodal audio input.
- * Validates size ceiling and never leaks botToken in thrown error messages.
+ * Validates size ceiling and guarantees botToken can NEVER leak via thrown fetch errors.
  */
 export async function downloadTelegramVoice(params: {
   botToken: string;
@@ -26,9 +26,16 @@ export async function downloadTelegramVoice(params: {
   }
 
   const downloadUrl = `https://api.telegram.org/file/bot${params.botToken}/${fileInfo.file_path}`;
-  const response = await fetch(downloadUrl, {
-    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-  });
+  let response: Response;
+  try {
+    response = await fetch(downloadUrl, {
+      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+    });
+  } catch (err) {
+    // Throw a sanitized error without raw fetch cause/URL so botToken never appears in logs
+    const errName = err instanceof Error ? err.name : "NetworkError";
+    throw new Error(`Telegram voice download failed (${errName})`);
+  }
 
   if (!response.ok) {
     throw new Error(`Failed to download Telegram voice file (HTTP ${response.status})`);

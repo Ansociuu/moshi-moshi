@@ -87,8 +87,29 @@ describe("KaiwaService (TC-13, TC-14, TC-16, TC-17)", () => {
           aiRoleDesc: "Tanaka-san",
           openingJp: "進捗はどうですか？",
           openingVi: "Tiến độ thế nào rồi?",
-          hints: ["今確認中です。"],
-          guidedChoices: ["順調です。", "確認中です。"],
+          hints: [
+            {
+              patternJp: "今[N]を確認中です。",
+              grammarVi: "Dùng ～を確認中です để nói đang kiểm tra việc gì đó.",
+              sampleJp: "今ログを確認中です。",
+              sampleReading: "いまろぐをかくにんちゅうです。",
+              sampleVi: "Hiện mình đang kiểm tra log ạ.",
+            },
+          ],
+          guidedChoices: [
+            {
+              jp: "順調です。",
+              reading: "じゅんちょうです。",
+              vi: "Thuận lợi ạ.",
+              nuanceVi: "Ngắn gọn",
+            },
+            {
+              jp: "確認中です。",
+              reading: "かくにんちゅうです。",
+              vi: "Đang kiểm tra ạ.",
+              nuanceVi: "Lịch sự",
+            },
+          ],
         },
         usage: SAMPLE_USAGE,
       }),
@@ -113,7 +134,7 @@ describe("KaiwaService (TC-13, TC-14, TC-16, TC-17)", () => {
     );
   });
 
-  it("processes final voice turn and auto-generates Recap Card (TC-14, TC-16)", async () => {
+  it("processes final voice turn fast without blocking on Recap, then completes idempotently (TC-14, TC-16)", async () => {
     const sessionRow = {
       id: "sess-1",
       userId: "user-1",
@@ -127,6 +148,7 @@ describe("KaiwaService (TC-13, TC-14, TC-16, TC-17)", () => {
       maxTurns: 2,
       currentTurn: 1,
       status: KaiwaSessionStatus.ACTIVE,
+      recapJson: null,
       turns: [{ role: TurnRole.BOT, contentJp: "進捗はどうですか？" }],
     };
 
@@ -151,10 +173,12 @@ describe("KaiwaService (TC-13, TC-14, TC-16, TC-17)", () => {
       evaluateKaiwaTurn: vi.fn().mockResolvedValue({
         data: {
           transcriptJp: "今確認中です。",
+          transcriptVi: "Hiện tại mình đang kiểm tra ạ.",
           usedTargetWords: ["確認"],
           isUnderstandable: true,
           feedbackVi: "Chuẩn rồi!",
           naturalSuggestionJp: "ただいま確認中です。",
+          naturalSuggestionVi: "Hiện tôi đang xác nhận ạ.",
           shouldEnd: true,
           botReplyJp: "承知しました！お願いします。",
           botReplyVi: "Tôi rõ rồi! Nhờ bạn nhé.",
@@ -199,8 +223,22 @@ describe("KaiwaService (TC-13, TC-14, TC-16, TC-17)", () => {
 
     expect(res.completed).toBe(true);
     expect(res.newlyUsedWords).toEqual(["確認"]);
-    expect(res.recap?.saveablePhrases[0]?.word).toBe("確認中");
-    expect(quota.recordUsage).toHaveBeenCalledTimes(2); // kaiwa_turn + kaiwa_recap
+    expect(quota.recordUsage).toHaveBeenCalledTimes(1); // Only kaiwa_turn; Recap runs in parallel in handler!
+    expect(aiProvider.generateKaiwaRecap).not.toHaveBeenCalled();
+
+    const recap = await svc.completeSession(makeUser(), "sess-1");
+    expect(recap.saveablePhrases[0]?.word).toBe("確認中");
+    expect(quota.recordUsage).toHaveBeenCalledTimes(2); // Now kaiwa_turn + kaiwa_recap
+
+    // Calling completeSession again on an already-COMPLETED session returns cached Recap without calling Gemini
+    (prisma.kaiwaSession.findFirst as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ...sessionRow,
+      status: KaiwaSessionStatus.COMPLETED,
+      recapJson: recap,
+    });
+    const cachedRecap = await svc.completeSession(makeUser(), "sess-1");
+    expect(cachedRecap.summaryVi).toBe("Hoàn thành xuất sắc!");
+    expect(aiProvider.generateKaiwaRecap).toHaveBeenCalledTimes(1);
   });
 
   it("saves Recap phrase into user-scoped USER_CUSTOM vocabulary + SRS queue", async () => {

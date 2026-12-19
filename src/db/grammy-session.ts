@@ -1,7 +1,7 @@
 import type { JlptLevel, Prisma, PrismaClient, QuizType } from "@prisma/client";
 import type { StorageAdapter } from "grammy";
 import { TtlLruCache } from "../lib/cache.js";
-import type { SaveablePhrase } from "../modules/ai/ai.schemas.js";
+import type { GuidedChoice, KaiwaHintItem, SaveablePhrase } from "../modules/ai/ai.schemas.js";
 
 export type BotModeState =
   | "IDLE"
@@ -53,8 +53,8 @@ export interface KaiwaUiState {
   lastBotReplyJp: string;
   lastBotReplyVi: string;
   lastBotAudioFileId?: string;
-  lastHints: string[];
-  lastGuidedChoices: string[];
+  lastHints: KaiwaHintItem[];
+  lastGuidedChoices: GuidedChoice[];
   textHidden: boolean;
   saveablePhrases: SaveablePhrase[];
   savedPhraseIndexes: number[];

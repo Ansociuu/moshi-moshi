@@ -2,6 +2,8 @@ import { DeliveryType, KaiwaTrack, LearningPhase, QuizType, type User } from "@p
 import { escapeHtml } from "../lib/html.js";
 import type { TargetVocabPromptItem } from "../modules/ai/ai.provider.js";
 import type {
+  GuidedChoice,
+  KaiwaHintItem,
   KaiwaOpeningOutput,
   KaiwaRecapOutput,
   KaiwaTurnOutput,
@@ -481,11 +483,15 @@ export function renderKaiwaTurnCard(params: {
     `💬 <b>${escapeHtml(scenarioTitle)}</b> · <i>Lượt ${turnNumber}/${maxTurns}</i>`,
     ``,
     `${wasVoice ? "🎙️ <b>Bạn nói:</b>" : "✍️ <b>Bạn trả lời:</b>"} ${escapeHtml(output.transcriptJp)}`,
+    `🇻🇳 <b>Nghĩa:</b> <i>${escapeHtml(output.transcriptVi)}</i>`,
     `✨ <b>Nhận xét:</b> ${escapeHtml(output.feedbackVi)}`,
   ];
 
   if (output.naturalSuggestionJp) {
     lines.push(`💡 <b>Tự nhiên kiểu Nhật:</b> <code>${escapeHtml(output.naturalSuggestionJp)}</code>`);
+    if (output.naturalSuggestionVi) {
+      lines.push(`   <i>→ ${escapeHtml(output.naturalSuggestionVi)}</i>`);
+    }
   }
 
   if (newlyUsedWords.length > 0) {
@@ -511,6 +517,55 @@ export function renderKaiwaTurnCard(params: {
     lines.push(`🎙️ <i>Tiếp tục gửi Voice hoặc gõ tiếng Nhật cho lượt kế tiếp nhé!</i>`);
   }
 
+  return lines.join("\n");
+}
+
+const NUMBER_BADGES = ["1️⃣", "2️⃣", "3️⃣", "4️⃣"];
+
+export function renderKaiwaHintsMessage(hints: ReadonlyArray<KaiwaHintItem | string>): string {
+  const lines = [`💡 <b>Gợi ý ngữ pháp &amp; cách đặt câu</b>`];
+
+  hints.forEach((item, idx) => {
+    const badge = NUMBER_BADGES[idx] ?? `${idx + 1}.`;
+    lines.push(``);
+    if (typeof item === "string") {
+      lines.push(`${badge} ${escapeHtml(item)}`);
+      return;
+    }
+
+    lines.push(`${badge} <b>Khung mẫu:</b> <code>${escapeHtml(item.patternJp)}</code>`);
+    lines.push(`📐 <b>Ngữ pháp:</b> ${escapeHtml(item.grammarVi)}`);
+    lines.push(`💬 <b>Câu mẫu:</b> <b>${escapeHtml(item.sampleJp)}</b>`);
+    lines.push(`📖 <code>${escapeHtml(item.sampleReading)}</code>`);
+    lines.push(`🇻🇳 <i>${escapeHtml(item.sampleVi)}</i>`);
+  });
+
+  lines.push(``);
+  lines.push(`<i>🎙️ Mẹo: Bạn cứ thay từ vào khung mẫu trên rồi nhấn giữ Mic đọc thử hoặc gõ lại nhé 🌸</i>`);
+  return lines.join("\n");
+}
+
+export function renderKaiwaGuidedChoicesMessage(
+  choices: ReadonlyArray<GuidedChoice | string>,
+): string {
+  const lines = [`🔘 <b>Chọn nhanh câu trả lời (hoặc tự đọc theo bằng Mic nhé!)</b>`];
+
+  choices.forEach((choice, idx) => {
+    const badge = NUMBER_BADGES[idx] ?? `${idx + 1}.`;
+    lines.push(``);
+    if (typeof choice === "string") {
+      lines.push(`${badge} <b>${escapeHtml(choice)}</b>`);
+      return;
+    }
+
+    lines.push(`${badge} <b>${escapeHtml(choice.jp)}</b>`);
+    lines.push(`📖 <code>${escapeHtml(choice.reading)}</code>`);
+    lines.push(`🇻🇳 <i>${escapeHtml(choice.vi)}</i>`);
+    lines.push(`🏷️ <i>${escapeHtml(choice.nuanceVi)}</i>`);
+  });
+
+  lines.push(``);
+  lines.push(`<i>👇 Bấm nút bên dưới để chọn nhanh câu tương ứng nhé 🌸</i>`);
   return lines.join("\n");
 }
 

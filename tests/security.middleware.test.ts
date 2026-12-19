@@ -7,11 +7,21 @@ function makeCtx(params: {
   fromId?: number;
   chatType?: "private" | "group" | "supergroup";
   callbackData?: string;
+  text?: string;
+  hasVoice?: boolean;
 }): BotContext {
+  const message =
+    params.text !== undefined || params.hasVoice
+      ? {
+          text: params.text,
+          voice: params.hasVoice ? { file_id: "v1", duration: 3 } : undefined,
+        }
+      : undefined;
   return {
     from: params.fromId ? { id: params.fromId } : undefined,
     chat: { type: params.chatType ?? "private", id: params.fromId ?? 1 },
     callbackQuery: params.callbackData ? { data: params.callbackData } : undefined,
+    message,
     reply: vi.fn().mockResolvedValue({}),
     answerCallbackQuery: vi.fn().mockResolvedValue(true),
   } as unknown as BotContext;
@@ -106,5 +116,52 @@ describe("Telegram Security Middleware (Access Control, Rate Limit, Anti-Double-
 
     releaseFirst();
     await p1;
+  });
+
+  it("serializes concurrent non-command text messages to prevent Gemini race conditions", async () => {
+    const mw = createSecurityMiddleware({
+      allowPublicSignup: true,
+      allowedTelegramIds: new Set(),
+      logger,
+    });
+
+    let releaseFirst!: () => void;
+    const firstLock = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const next = vi.fn().mockImplementation(async () => {
+      await firstLock;
+    });
+
+    const p1 = mw(makeCtx({ fromId: 444, text: "今確認中です。" }), next);
+    const p2 = mw(makeCtx({ fromId: 444, text: "すみません、もう一回" }), next);
+    await p2;
+
+    expect(next).toHaveBeenCalledTimes(1);
+
+    releaseFirst();
+    await p1;
+  });
+
+  it("enforces AI cooldown on Kaiwa/Shadowing triggers and voice uploads", async () => {
+    const mw = createSecurityMiddleware({
+      allowPublicSignup: true,
+      allowedTelegramIds: new Set(),
+      logger,
+      aiCooldownMs: 5_000,
+    });
+
+    const next = vi.fn().mockResolvedValue(undefined);
+    const first = makeCtx({ fromId: 555, callbackData: "kw:start:IT_ENGINEERING" });
+    const second = makeCtx({ fromId: 555, callbackData: "kw:start:IT_ENGINEERING" });
+    const voiceBurst = makeCtx({ fromId: 555, hasVoice: true });
+
+    await mw(first, next);
+    await mw(second, next);
+    await mw(voiceBurst, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(second.answerCallbackQuery).toHaveBeenCalledTimes(1);
   });
 });
