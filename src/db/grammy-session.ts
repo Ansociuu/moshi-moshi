@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient, QuizType } from "@prisma/client";
 import type { StorageAdapter } from "grammy";
+import { TtlLruCache } from "../lib/cache.js";
 
 export type BotModeState =
   | "IDLE"
@@ -53,16 +54,32 @@ export function createInitialSession(): BotSessionData {
   return { mode: "IDLE" };
 }
 
+/**
+ * Write-through cached PostgreSQL session adapter:
+ * - Reads hit bounded RAM cache first (0ms latency) and fall back to Postgres on cold start.
+ * - Writes update RAM and persist to Postgres `bot_sessions` so restarts never lose state.
+ */
 export class PrismaSessionStorage implements StorageAdapter<BotSessionData> {
+  private readonly cache = new TtlLruCache<string, BotSessionData>(2_000, 10 * 60_000);
+
   constructor(private readonly prisma: PrismaClient) {}
 
   async read(key: string): Promise<BotSessionData | undefined> {
+    const cached = this.cache.get(key);
+    if (cached) {
+      return structuredClone(cached);
+    }
+
     const row = await this.prisma.botSession.findUnique({ where: { key } });
     if (!row) return undefined;
-    return row.value as unknown as BotSessionData;
+
+    const data = row.value as unknown as BotSessionData;
+    this.cache.set(key, structuredClone(data));
+    return data;
   }
 
   async write(key: string, value: BotSessionData): Promise<void> {
+    this.cache.set(key, structuredClone(value));
     const jsonValue = value as unknown as Prisma.InputJsonValue;
     await this.prisma.botSession.upsert({
       where: { key },
@@ -72,6 +89,11 @@ export class PrismaSessionStorage implements StorageAdapter<BotSessionData> {
   }
 
   async delete(key: string): Promise<void> {
+    this.cache.delete(key);
     await this.prisma.botSession.deleteMany({ where: { key } });
+  }
+
+  invalidate(key: string): void {
+    this.cache.delete(key);
   }
 }

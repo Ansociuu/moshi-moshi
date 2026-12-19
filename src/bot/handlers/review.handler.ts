@@ -40,6 +40,9 @@ export function registerReviewHandlers(bot: Bot<BotContext>, deps: ReviewHandler
       return;
     }
 
+    // Single query prefetches all global cards in this review batch
+    await deps.vocabService.prefetchCards(batch.items.map((i) => i.vocabularyId));
+
     ctx.session.mode = "IN_REVIEW";
     ctx.session.review = {
       items: batch.items,
@@ -53,7 +56,10 @@ export function registerReviewHandlers(bot: Bot<BotContext>, deps: ReviewHandler
 
     const firstItem = batch.items[0];
     if (!firstItem) return;
-    const detail = await deps.vocabService.getCardDetail(firstItem.vocabularyId);
+    const detail = await deps.vocabService.getCardDetail(firstItem.vocabularyId, {
+      userId: user.id,
+      includeWordFamily: false,
+    });
     if (!detail) return;
 
     await safeEditOrReplyHtml(
@@ -74,25 +80,33 @@ export function registerReviewHandlers(bot: Bot<BotContext>, deps: ReviewHandler
   });
 
   bot.callbackQuery("go:review", async (ctx) => {
-    await safeAnswerCallback(ctx);
-    await startReviewSession(ctx, true);
+    await Promise.all([safeAnswerCallback(ctx), startReviewSession(ctx, true)]);
   });
 
   bot.callbackQuery("rv:more", async (ctx) => {
-    await safeAnswerCallback(ctx, "Mở thêm lượt ôn nhẹ 🌸");
-    await startReviewSession(ctx, true);
+    await Promise.all([safeAnswerCallback(ctx, "Mở thêm lượt ôn nhẹ 🌸"), startReviewSession(ctx, true)]);
   });
 
   bot.callbackQuery("rv:aud", async (ctx) => {
+    if (!ctx.from) return;
     const state = ctx.session.review;
     const current = state?.items[state.currentIndex];
     if (!current || !ctx.chat) {
       await safeAnswerCallback(ctx, "Phiên ôn đã hết hạn, gõ /review nhé 🌸");
       return;
     }
-    await safeAnswerCallback(ctx, "Đang gửi phát âm 🔊");
+    const [{ user }] = await Promise.all([
+      deps.usersService.findOrCreateByTelegram(ctx.from),
+      safeAnswerCallback(ctx, "Đang gửi phát âm 🔊"),
+    ]);
     try {
-      await deps.audioService.sendVocabAudio(ctx.api, ctx.chat.id, current.vocabularyId, "word");
+      await deps.audioService.sendVocabAudio(
+        ctx.api,
+        ctx.chat.id,
+        current.vocabularyId,
+        "word",
+        user.id,
+      );
     } catch {
       await ctx.reply("Moshi Moshi chưa tải được âm thanh lúc này 😅 Bạn thử lại sau chút nhé.");
     }
@@ -107,11 +121,14 @@ export function registerReviewHandlers(bot: Bot<BotContext>, deps: ReviewHandler
       return;
     }
 
-    await safeAnswerCallback(ctx);
     const { user } = await deps.usersService.findOrCreateByTelegram(ctx.from);
     const [detail, reviewInfo] = await Promise.all([
-      deps.vocabService.getCardDetail(current.vocabularyId),
+      deps.vocabService.getCardDetail(current.vocabularyId, {
+        userId: user.id,
+        includeWordFamily: false,
+      }),
       deps.srsService.getUserVocabForReview(user.id, current.userVocabularyId),
+      safeAnswerCallback(ctx),
     ]);
 
     if (!detail || !reviewInfo) return;
@@ -146,27 +163,35 @@ export function registerReviewHandlers(bot: Bot<BotContext>, deps: ReviewHandler
 
     const { user } = await deps.usersService.findOrCreateByTelegram(ctx.from);
     const responseTimeMs = Math.max(0, Date.now() - state.cardShownAtMs);
+    const nextIdx = state.currentIndex + 1;
+    const nextItem = nextIdx < state.items.length ? state.items[nextIdx] : undefined;
 
-    await deps.srsService.submitReview({
-      userId: user.id,
-      userVocabularyId: current.userVocabularyId,
-      rating,
-      quizType: current.quizType,
-      responseTimeMs,
-    });
+    const [, nextDetail] = await Promise.all([
+      deps.srsService.submitReview({
+        userId: user.id,
+        userVocabularyId: current.userVocabularyId,
+        rating,
+        quizType: current.quizType,
+        responseTimeMs,
+      }),
+      nextItem
+        ? deps.vocabService.getCardDetail(nextItem.vocabularyId, {
+            userId: user.id,
+            includeWordFamily: false,
+          })
+        : Promise.resolve(null),
+      safeAnswerCallback(
+        ctx,
+        rating === ReviewRating.AGAIN ? "Không sao, mình sẽ gặp lại sớm 🌸" : "Đã ghi nhận FSRS ✨",
+      ),
+    ]);
 
     state.completedCount += 1;
     if (rating === ReviewRating.AGAIN) {
       state.againCount += 1;
     }
 
-    await safeAnswerCallback(
-      ctx,
-      rating === ReviewRating.AGAIN ? "Không sao, mình sẽ gặp lại sớm 🌸" : "Đã ghi nhận FSRS ✨",
-    );
-
-    const nextIdx = state.currentIndex + 1;
-    if (nextIdx >= state.items.length) {
+    if (nextIdx >= state.items.length || !nextItem || !nextDetail) {
       const { completedCount, againCount } = state;
       ctx.session.mode = "IDLE";
       ctx.session.review = undefined;
@@ -188,15 +213,10 @@ export function registerReviewHandlers(bot: Bot<BotContext>, deps: ReviewHandler
     state.revealed = false;
     state.cardShownAtMs = Date.now();
 
-    const nextItem = state.items[nextIdx];
-    if (!nextItem) return;
-    const detail = await deps.vocabService.getCardDetail(nextItem.vocabularyId);
-    if (!detail) return;
-
     await safeEditOrReplyHtml(
       ctx,
       renderReviewFront({
-        detail,
+        detail: nextDetail,
         quizType: nextItem.quizType,
         index: nextIdx,
         total: state.items.length,

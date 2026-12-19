@@ -6,6 +6,7 @@ import {
   type PrismaClient,
   type User,
 } from "@prisma/client";
+import { TtlLruCache } from "../../lib/cache.js";
 import { daysUntil, isValidHHMM, isValidTimezone } from "../../lib/timezone.js";
 
 export interface TelegramUserInput {
@@ -39,6 +40,9 @@ export const DEFAULT_EXAM_DATE = new Date("2027-07-04T00:00:00.000Z");
 export const DEFAULT_WORK_START_DATE = new Date("2028-01-01T00:00:00.000Z");
 
 export class UsersService {
+  // Short-lived cache cuts repeated `SELECT users` on rapid inline button clicks
+  private readonly userCache = new TtlLruCache<string, User>(1_000, 60_000);
+
   constructor(
     private readonly prisma: PrismaClient,
     private readonly adminTelegramIds: Set<bigint> = new Set(),
@@ -46,8 +50,19 @@ export class UsersService {
 
   async findOrCreateByTelegram(tgUser: TelegramUserInput): Promise<{ user: User; isNew: boolean }> {
     const telegramId = BigInt(tgUser.id);
+    const cacheKey = telegramId.toString();
     const displayName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ").trim() || null;
     const isAdmin = this.adminTelegramIds.has(telegramId);
+
+    const cached = this.userCache.get(cacheKey);
+    if (
+      cached &&
+      cached.username === (tgUser.username ?? null) &&
+      cached.displayName === displayName &&
+      (!isAdmin || cached.isAdmin)
+    ) {
+      return { user: cached, isNew: false };
+    }
 
     const existing = await this.prisma.user.findUnique({ where: { telegramId } });
     if (existing) {
@@ -64,8 +79,10 @@ export class UsersService {
             ...(isAdmin ? { isAdmin: true } : {}),
           },
         });
+        this.userCache.set(cacheKey, updated);
         return { user: updated, isNew: false };
       }
+      this.userCache.set(cacheKey, existing);
       return { user: existing, isNew: false };
     }
 
@@ -93,6 +110,7 @@ export class UsersService {
         isActive: true,
       },
     });
+    this.userCache.set(cacheKey, created);
     return { user: created, isNew: true };
   }
 
@@ -100,8 +118,9 @@ export class UsersService {
     userId: string,
     preset: "N3_TO_N2_IT" | "BEGINNER_N5" | "N2_SPRINT",
   ): Promise<User> {
+    let updated: User;
     if (preset === "N3_TO_N2_IT") {
-      return this.prisma.user.update({
+      updated = await this.prisma.user.update({
         where: { id: userId },
         data: {
           currentJlpt: JlptLevel.N5,
@@ -117,10 +136,8 @@ export class UsersService {
           preferredKaiwaTrack: KaiwaTrack.IT_ENGINEERING,
         },
       });
-    }
-
-    if (preset === "N2_SPRINT") {
-      return this.prisma.user.update({
+    } else if (preset === "N2_SPRINT") {
+      updated = await this.prisma.user.update({
         where: { id: userId },
         data: {
           currentJlpt: JlptLevel.N2,
@@ -133,21 +150,24 @@ export class UsersService {
           preferredKaiwaTrack: KaiwaTrack.IT_ENGINEERING,
         },
       });
+    } else {
+      updated = await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          currentJlpt: JlptLevel.N5,
+          targetJlpt: JlptLevel.N4,
+          learningPhase: LearningPhase.SWEEP_N5_N4,
+          dailyNewLimit: 5,
+          dailySweepLimit: 10,
+          dailyReviewCap: 15,
+          showRomaji: true,
+          preferredKaiwaTrack: KaiwaTrack.DAILY_LIFE,
+        },
+      });
     }
 
-    return this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        currentJlpt: JlptLevel.N5,
-        targetJlpt: JlptLevel.N4,
-        learningPhase: LearningPhase.SWEEP_N5_N4,
-        dailyNewLimit: 5,
-        dailySweepLimit: 10,
-        dailyReviewCap: 15,
-        showRomaji: true,
-        preferredKaiwaTrack: KaiwaTrack.DAILY_LIFE,
-      },
-    });
+    this.userCache.set(updated.telegramId.toString(), updated);
+    return updated;
   }
 
   async updatePreferences(
@@ -176,10 +196,25 @@ export class UsersService {
       throw new Error("Invalid IANA timezone");
     }
 
-    return this.prisma.user.update({
+    const updated = await this.prisma.user.update({
       where: { id: userId },
       data: patch,
     });
+    this.userCache.set(updated.telegramId.toString(), updated);
+    return updated;
+  }
+
+  /**
+   * Privacy deletion (/delete_me): atomically removes user account, cascaded learning history,
+   * custom vocabulary, and persisted bot session.
+   */
+  async deleteUserAccount(userId: string, telegramId: bigint): Promise<void> {
+    const sessionKey = `tg:${telegramId.toString()}`;
+    await this.prisma.$transaction([
+      this.prisma.botSession.deleteMany({ where: { key: sessionKey } }),
+      this.prisma.user.deleteMany({ where: { id: userId, telegramId } }),
+    ]);
+    this.userCache.delete(telegramId.toString());
   }
 
   async getRoadmapStats(userId: string, now: Date = new Date()): Promise<RoadmapStats> {

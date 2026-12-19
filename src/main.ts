@@ -31,6 +31,8 @@ async function bootstrap(): Promise<void> {
     botToken: env.BOT_TOKEN,
     prisma,
     logger,
+    allowPublicSignup: env.ALLOW_PUBLIC_SIGNUP,
+    allowedTelegramIds: env.allowedTelegramIdSet,
     usersService,
     sweepService,
     vocabService,

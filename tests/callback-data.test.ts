@@ -41,6 +41,8 @@ describe("Telegram callback_data protocol (<= 64 bytes)", () => {
       cb.settingRomaji(false),
       cb.settingCap(20),
       cb.settingNewLimit(15),
+      cb.deleteConfirm(),
+      cb.deleteCancel(),
     ];
 
     for (const p of payloads) {

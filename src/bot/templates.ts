@@ -47,6 +47,7 @@ export function renderHelpMessage(): string {
     `• /settings — Đổi giai đoạn, số thẻ/ngày, bật/tắt Romaji`,
     `• /kaiwa — Luyện nói Micro-Kaiwa Voice &amp; Text <i>(Bước 2)</i>`,
     `• /shadow — Luyện phát âm Shadowing 1 phút <i>(Bước 2)</i>`,
+    `• /delete_me — Xóa toàn bộ dữ liệu tài khoản`,
     ``,
     `<i>Nhớ nhé: bỏ lỡ một ngày cũng không sao, mình không bao giờ dồn bài đâu ✨</i>`,
   ].join("\n");

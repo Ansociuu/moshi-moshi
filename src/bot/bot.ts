@@ -12,18 +12,22 @@ import type { SweepService } from "../modules/sweep/sweep.service.js";
 import type { UsersService } from "../modules/users/users.service.js";
 import type { VocabService } from "../modules/vocab/vocab.service.js";
 import type { BotContext } from "./context.js";
+import { registerPrivacyHandlers } from "./handlers/privacy.handler.js";
 import { registerReviewHandlers } from "./handlers/review.handler.js";
 import { registerSettingsHandlers } from "./handlers/settings.handler.js";
 import { registerStartAndProgressHandlers } from "./handlers/start.handler.js";
 import { registerSweepHandlers } from "./handlers/sweep.handler.js";
 import { registerVocabHandlers } from "./handlers/vocab.handler.js";
 import { morningDeliveryKeyboard } from "./keyboards.js";
+import { createSecurityMiddleware } from "./middleware/security.middleware.js";
 import { renderMorningDeliveryMessage } from "./templates.js";
 
 export interface BotDependencies {
   botToken: string;
   prisma: PrismaClient;
   logger: AppLogger;
+  allowPublicSignup: boolean;
+  allowedTelegramIds: Set<bigint>;
   usersService: UsersService;
   sweepService: SweepService;
   vocabService: VocabService;
@@ -39,16 +43,27 @@ export const BOT_COMMANDS = [
   { command: "roadmap", description: "Tiến độ & đếm ngược JLPT N2" },
   { command: "settings", description: "Cài đặt giai đoạn, cap ôn, Romaji" },
   { command: "kaiwa", description: "Luyện nói Micro-Kaiwa (Bước 2)" },
+  { command: "delete_me", description: "Xóa toàn bộ dữ liệu tài khoản" },
   { command: "help", description: "Hướng dẫn sử dụng nhanh" },
 ];
 
 export function createMoshiBot(deps: BotDependencies): Bot<BotContext> {
   const bot = new Bot<BotContext>(deps.botToken);
+  const sessionStorage = new PrismaSessionStorage(deps.prisma);
+
+  // Layer 1-3 Security runs BEFORE Postgres session I/O so strangers touch zero DB resources!
+  bot.use(
+    createSecurityMiddleware({
+      allowPublicSignup: deps.allowPublicSignup,
+      allowedTelegramIds: deps.allowedTelegramIds,
+      logger: deps.logger,
+    }),
+  );
 
   bot.use(
     session({
       initial: createInitialSession,
-      storage: new PrismaSessionStorage(deps.prisma),
+      storage: sessionStorage,
       getSessionKey: (ctx) => (ctx.from?.id ? `tg:${ctx.from.id}` : undefined),
     }),
   );
@@ -72,6 +87,10 @@ export function createMoshiBot(deps: BotDependencies): Bot<BotContext> {
     audioService: deps.audioService,
   });
   registerSettingsHandlers(bot, { usersService: deps.usersService });
+  registerPrivacyHandlers(bot, {
+    usersService: deps.usersService,
+    sessionStorage,
+  });
 
   bot.catch(async (err) => {
     deps.logger.error(

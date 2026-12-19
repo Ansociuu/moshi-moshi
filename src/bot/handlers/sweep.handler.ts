@@ -37,18 +37,25 @@ export function registerSweepHandlers(bot: Bot<BotContext>, deps: SweepHandlerDe
       return;
     }
 
+    const vocabIds = batch.map((b) => b.id);
+    // Single batched query prefetches all cards + Kanji breakdowns for the entire Sweep session
+    await deps.vocabService.prefetchCards(vocabIds);
+
     ctx.session.mode = "IN_SWEEP";
     ctx.session.sweep = {
-      vocabIds: batch.map((b) => b.id),
+      vocabIds,
       currentIndex: 0,
       revealed: false,
       knownCount: 0,
       reviewCount: 0,
     };
 
-    const firstId = batch[0]?.id;
+    const firstId = vocabIds[0];
     if (!firstId) return;
-    const detail = await deps.vocabService.getCardDetail(firstId);
+    const detail = await deps.vocabService.getCardDetail(firstId, {
+      userId: user.id,
+      includeWordFamily: false,
+    });
     if (!detail) return;
 
     await safeEditOrReplyHtml(
@@ -56,7 +63,7 @@ export function registerSweepHandlers(bot: Bot<BotContext>, deps: SweepHandlerDe
       renderSweepCard({
         detail,
         index: 0,
-        total: batch.length,
+        total: vocabIds.length,
         revealed: false,
         showRomaji: user.showRomaji,
         knownCount: 0,
@@ -72,14 +79,15 @@ export function registerSweepHandlers(bot: Bot<BotContext>, deps: SweepHandlerDe
   });
 
   bot.callbackQuery("go:sweep", async (ctx) => {
-    await safeAnswerCallback(ctx);
-    await startSweepSession(ctx, true);
+    await Promise.all([safeAnswerCallback(ctx), startSweepSession(ctx, true)]);
   });
 
   bot.callbackQuery("sw:stop", async (ctx) => {
-    await safeAnswerCallback(ctx, "Đã tạm dừng phiên quét 🌸");
     if (!ctx.from) return;
-    const { user } = await deps.usersService.findOrCreateByTelegram(ctx.from);
+    const [{ user }] = await Promise.all([
+      deps.usersService.findOrCreateByTelegram(ctx.from),
+      safeAnswerCallback(ctx, "Đã tạm dừng phiên quét 🌸"),
+    ]);
     const sweep = ctx.session.sweep;
     const knownCount = sweep?.knownCount ?? 0;
     const reviewCount = sweep?.reviewCount ?? 0;
@@ -117,7 +125,13 @@ export function registerSweepHandlers(bot: Bot<BotContext>, deps: SweepHandlerDe
       await safeAnswerCallback(ctx, "Đang gửi phát âm 🔊");
       if (ctx.chat) {
         try {
-          await deps.audioService.sendVocabAudio(ctx.api, ctx.chat.id, currentVocabId, "word");
+          await deps.audioService.sendVocabAudio(
+            ctx.api,
+            ctx.chat.id,
+            currentVocabId,
+            "word",
+            user.id,
+          );
         } catch {
           await ctx.reply("Moshi Moshi chưa tải được âm thanh lúc này 😅 Bạn thử lại sau chút nhé.");
         }
@@ -126,9 +140,14 @@ export function registerSweepHandlers(bot: Bot<BotContext>, deps: SweepHandlerDe
     }
 
     if (action === "rev") {
-      await safeAnswerCallback(ctx);
       sweep.revealed = true;
-      const detail = await deps.vocabService.getCardDetail(currentVocabId);
+      const [detail] = await Promise.all([
+        deps.vocabService.getCardDetail(currentVocabId, {
+          userId: user.id,
+          includeWordFamily: false,
+        }),
+        safeAnswerCallback(ctx),
+      ]);
       if (!detail) return;
 
       await safeEditOrReplyHtml(
@@ -147,13 +166,24 @@ export function registerSweepHandlers(bot: Bot<BotContext>, deps: SweepHandlerDe
       return;
     }
 
-    // Record KNOWN or REVIEW decision
+    // Record KNOWN or REVIEW decision concurrently with instant Telegram callback acknowledgement
     const decision = action === "k" ? "KNOWN" : "REVIEW";
-    await deps.sweepService.recordDecision(user.id, currentVocabId, decision);
-    await safeAnswerCallback(
-      ctx,
-      decision === "KNOWN" ? "✅ Đánh dấu biết chắc" : "📌 Đã thêm vào FSRS",
-    );
+    const nextIdx = sweep.currentIndex + 1;
+    const nextVocabId = nextIdx < sweep.vocabIds.length ? sweep.vocabIds[nextIdx] : undefined;
+
+    const [, detail] = await Promise.all([
+      deps.sweepService.recordDecision(user.id, currentVocabId, decision),
+      nextVocabId
+        ? deps.vocabService.getCardDetail(nextVocabId, {
+            userId: user.id,
+            includeWordFamily: false,
+          })
+        : Promise.resolve(null),
+      safeAnswerCallback(
+        ctx,
+        decision === "KNOWN" ? "✅ Đánh dấu biết chắc" : "📌 Đã thêm vào FSRS",
+      ),
+    ]);
 
     if (decision === "KNOWN") {
       sweep.knownCount += 1;
@@ -161,8 +191,7 @@ export function registerSweepHandlers(bot: Bot<BotContext>, deps: SweepHandlerDe
       sweep.reviewCount += 1;
     }
 
-    const nextIdx = sweep.currentIndex + 1;
-    if (nextIdx >= sweep.vocabIds.length) {
+    if (nextIdx >= sweep.vocabIds.length || !detail) {
       const { knownCount, reviewCount } = sweep;
       ctx.session.mode = "IDLE";
       ctx.session.sweep = undefined;
@@ -176,10 +205,6 @@ export function registerSweepHandlers(bot: Bot<BotContext>, deps: SweepHandlerDe
 
     sweep.currentIndex = nextIdx;
     sweep.revealed = false;
-    const nextVocabId = sweep.vocabIds[nextIdx];
-    if (!nextVocabId) return;
-    const detail = await deps.vocabService.getCardDetail(nextVocabId);
-    if (!detail) return;
 
     await safeEditOrReplyHtml(
       ctx,

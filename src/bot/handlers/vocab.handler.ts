@@ -35,17 +35,26 @@ export function registerVocabHandlers(bot: Bot<BotContext>, deps: VocabHandlerDe
       return;
     }
 
+    const vocabIds = words.map((w) => w.id);
+    const firstId = vocabIds[0];
+    if (!firstId) return;
+
+    await Promise.all([
+      deps.vocabService.prefetchCards(vocabIds),
+      deps.vocabService.ensureEnrolledForLearning(user.id, firstId),
+    ]);
+
     ctx.session.mode = "IN_VOCAB";
     ctx.session.vocab = {
-      vocabIds: words.map((w) => w.id),
+      vocabIds,
       currentIndex: 0,
       skippedCount: 0,
     };
 
-    const firstId = words[0]?.id;
-    if (!firstId) return;
-    await deps.vocabService.ensureEnrolledForLearning(user.id, firstId);
-    const detail = await deps.vocabService.getCardDetail(firstId);
+    const detail = await deps.vocabService.getCardDetail(firstId, {
+      userId: user.id,
+      includeWordFamily: true,
+    });
     if (!detail) return;
 
     await safeEditOrReplyHtml(
@@ -53,10 +62,10 @@ export function registerVocabHandlers(bot: Bot<BotContext>, deps: VocabHandlerDe
       renderVocabCard({
         detail,
         index: 0,
-        total: words.length,
+        total: vocabIds.length,
         showRomaji: user.showRomaji,
       }),
-      vocabDeckKeyboard(0, words.length, Boolean(detail.vocab.exampleJp)),
+      vocabDeckKeyboard(0, vocabIds.length, Boolean(detail.vocab.exampleJp)),
       preferEdit,
     );
   };
@@ -66,12 +75,10 @@ export function registerVocabHandlers(bot: Bot<BotContext>, deps: VocabHandlerDe
   });
 
   bot.callbackQuery("go:vocab", async (ctx) => {
-    await safeAnswerCallback(ctx);
-    await startVocabDeck(ctx, true);
+    await Promise.all([safeAnswerCallback(ctx), startVocabDeck(ctx, true)]);
   });
 
   bot.callbackQuery("vc:done", async (ctx) => {
-    await safeAnswerCallback(ctx, "Hoàn thành bài từ mới ✨");
     const state = ctx.session.vocab;
     const total = state?.vocabIds.length ?? 0;
     const skipped = state?.skippedCount ?? 0;
@@ -79,7 +86,10 @@ export function registerVocabHandlers(bot: Bot<BotContext>, deps: VocabHandlerDe
     ctx.session.mode = "IDLE";
     ctx.session.vocab = undefined;
 
-    await safeEditOrReplyHtml(ctx, renderVocabComplete(total, skipped), homeActionKeyboard());
+    await Promise.all([
+      safeAnswerCallback(ctx, "Hoàn thành bài từ mới ✨"),
+      safeEditOrReplyHtml(ctx, renderVocabComplete(total, skipped), homeActionKeyboard()),
+    ]);
   });
 
   bot.callbackQuery(/^vc:(prev|next|skip|aud|exa):(\d+)$/, async (ctx) => {
@@ -110,6 +120,7 @@ export function registerVocabHandlers(bot: Bot<BotContext>, deps: VocabHandlerDe
             ctx.chat.id,
             currentVocabId,
             action === "aud" ? "word" : "example",
+            user.id,
           );
         } catch {
           await ctx.reply("Moshi Moshi chưa tải được âm thanh lúc này 😅 Bạn thử lại sau chút nhé.");
@@ -119,16 +130,15 @@ export function registerVocabHandlers(bot: Bot<BotContext>, deps: VocabHandlerDe
     }
 
     let targetIndex = state.currentIndex;
+    let ackText: string | undefined;
+
     if (action === "skip") {
-      await deps.vocabService.markKnownSkip(user.id, currentVocabId);
       state.skippedCount += 1;
-      await safeAnswerCallback(ctx, "✅ Đã đánh dấu biết chắc");
       targetIndex = state.currentIndex + 1;
+      ackText = "✅ Đã đánh dấu biết chắc";
     } else if (action === "next") {
-      await safeAnswerCallback(ctx);
       targetIndex = state.currentIndex + 1;
     } else if (action === "prev") {
-      await safeAnswerCallback(ctx);
       targetIndex = Math.max(0, state.currentIndex - 1);
     }
 
@@ -137,7 +147,12 @@ export function registerVocabHandlers(bot: Bot<BotContext>, deps: VocabHandlerDe
       const skipped = state.skippedCount;
       ctx.session.mode = "IDLE";
       ctx.session.vocab = undefined;
-      await safeEditOrReplyHtml(ctx, renderVocabComplete(total, skipped), homeActionKeyboard());
+
+      await Promise.all([
+        action === "skip" ? deps.vocabService.markKnownSkip(user.id, currentVocabId) : Promise.resolve(),
+        safeAnswerCallback(ctx, ackText),
+        safeEditOrReplyHtml(ctx, renderVocabComplete(total, skipped), homeActionKeyboard()),
+      ]);
       return;
     }
 
@@ -145,8 +160,16 @@ export function registerVocabHandlers(bot: Bot<BotContext>, deps: VocabHandlerDe
     const nextVocabId = state.vocabIds[targetIndex];
     if (!nextVocabId) return;
 
-    await deps.vocabService.ensureEnrolledForLearning(user.id, nextVocabId);
-    const detail = await deps.vocabService.getCardDetail(nextVocabId);
+    const [, , detail] = await Promise.all([
+      action === "skip" ? deps.vocabService.markKnownSkip(user.id, currentVocabId) : Promise.resolve(),
+      deps.vocabService.ensureEnrolledForLearning(user.id, nextVocabId),
+      deps.vocabService.getCardDetail(nextVocabId, {
+        userId: user.id,
+        includeWordFamily: true,
+      }),
+      safeAnswerCallback(ctx, ackText),
+    ]);
+
     if (!detail) return;
 
     await safeEditOrReplyHtml(

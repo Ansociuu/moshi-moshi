@@ -41,6 +41,9 @@ export const cb = {
   settingTrack: (track: KaiwaTrack): string => assertCallbackSize(`st:track:${track}`),
   settingCap: (cap: number): string => assertCallbackSize(`st:cap:${cap}`),
   settingNewLimit: (limit: number): string => assertCallbackSize(`st:new:${limit}`),
+
+  deleteConfirm: (): string => assertCallbackSize("del:confirm"),
+  deleteCancel: (): string => assertCallbackSize("del:cancel"),
 };
 
 export function parseReviewRatingCode(code: string): ReviewRating | null {
