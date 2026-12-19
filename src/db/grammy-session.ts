@@ -1,6 +1,7 @@
-import type { Prisma, PrismaClient, QuizType } from "@prisma/client";
+import type { JlptLevel, Prisma, PrismaClient, QuizType } from "@prisma/client";
 import type { StorageAdapter } from "grammy";
 import { TtlLruCache } from "../lib/cache.js";
+import type { SaveablePhrase } from "../modules/ai/ai.schemas.js";
 
 export type BotModeState =
   | "IDLE"
@@ -43,11 +44,39 @@ export interface ReviewSessionState {
   totalDueAtStart: number;
 }
 
+export interface KaiwaUiState {
+  sessionId: string;
+  jlptLevel: JlptLevel;
+  scenarioTitle: string;
+  currentTurn: number;
+  maxTurns: number;
+  lastBotReplyJp: string;
+  lastBotReplyVi: string;
+  lastBotAudioFileId?: string;
+  lastHints: string[];
+  lastGuidedChoices: string[];
+  textHidden: boolean;
+  saveablePhrases: SaveablePhrase[];
+  savedPhraseIndexes: number[];
+}
+
+export interface ShadowingUiState {
+  sentenceJp: string;
+  sentenceReading: string;
+  sentenceVi: string;
+  contextVi: string;
+  pronunciationTipVi: string;
+  audioFileId?: string;
+  attempts: number;
+}
+
 export interface BotSessionData {
   mode: BotModeState;
   sweep?: SweepSessionState;
   vocab?: VocabSessionState;
   review?: ReviewSessionState;
+  kaiwa?: KaiwaUiState;
+  shadowing?: ShadowingUiState;
 }
 
 export function createInitialSession(): BotSessionData {

@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@andresaya/edge-tts": "^1.9.2",
+    "@google/genai": "^3.12.0",
     "@neon/config": "^1.18.1",
     "@neon/env": "^2.1.30",
     "@prisma/client": "^6.19.3",

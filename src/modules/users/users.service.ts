@@ -179,6 +179,7 @@ export class UsersService {
       dailySweepLimit?: number;
       dailyReviewCap?: number;
       showRomaji?: boolean;
+      hideKaiwaTextFirst?: boolean;
       preferredKaiwaTrack?: KaiwaTrack;
       dailyVocabTime?: string;
       dailyKaiwaTime?: string;

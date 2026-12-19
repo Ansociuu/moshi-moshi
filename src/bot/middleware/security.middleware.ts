@@ -15,7 +15,8 @@ export interface SecurityMiddlewareOptions {
   audioCooldownMs?: number;
 }
 
-const AUDIO_CALLBACK_REGEX = /^(sw:aud:\d+|vc:(aud|exa):\d+|rv:aud)$/;
+const AUDIO_CALLBACK_REGEX = /^(sw:aud:\d+|vc:(aud|exa):\d+|rv:aud|kw:aud|sh:aud)$/;
+const AI_CALLBACK_REGEX = /^(kw:start:[A-Z_]+|kw:pick:\d+|kw:end|sh:new)$/;
 
 /**
  * 3-layer Telegram Bot security & stability middleware:
@@ -82,7 +83,7 @@ export function createSecurityMiddleware(
     recent.push(now);
     userRateHistory.set(userKey, recent, windowMs * 2, now);
 
-    // 2b) Stricter cooldown for audio synthesis callbacks
+    // 2b) Stricter cooldown for audio synthesis & AI callbacks/voice turns
     const cbData = ctx.callbackQuery?.data;
     if (cbData && AUDIO_CALLBACK_REGEX.test(cbData)) {
       if (audioCooldown.get(userKey, now)) {
@@ -92,10 +93,17 @@ export function createSecurityMiddleware(
       audioCooldown.set(userKey, true, audioCooldownMs, now);
     }
 
-    // 3) Anti-double-tap in-flight lock for callback queries
-    if (ctx.callbackQuery) {
+    // 3) Anti-double-tap / in-flight serialization for callbacks & voice messages
+    const needsInFlightLock =
+      Boolean(ctx.callbackQuery) ||
+      Boolean(ctx.message?.voice) ||
+      Boolean(cbData && AI_CALLBACK_REGEX.test(cbData));
+
+    if (needsInFlightLock) {
       if (inFlightCallbacks.has(userKey)) {
-        await safeAnswerCallback(ctx);
+        if (ctx.callbackQuery) {
+          await safeAnswerCallback(ctx, "Đang xử lý lượt trước, chờ 1 giây nhé 🌸");
+        }
         return;
       }
       inFlightCallbacks.add(userKey);

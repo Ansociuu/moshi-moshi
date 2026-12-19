@@ -20,7 +20,7 @@ services:
       - key: AI_PROVIDER
         value: gemini
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.5-flash-lite
       - key: DEFAULT_DAILY_AI_QUOTA
         value: "30"
       - key: TTS_PROVIDER

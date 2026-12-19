@@ -93,4 +93,15 @@ export function registerSettingsHandlers(
     await safeAnswerCallback(ctx, "Đã cập nhật chủ đề Kaiwa ✨");
     await safeEditOrReplyHtml(ctx, renderSettingsMessage(updated), settingsKeyboard(updated));
   });
+
+  bot.callbackQuery(/^st:hidekw:([01])$/, async (ctx) => {
+    if (!ctx.from) return;
+    const hide = ctx.match[1] === "1";
+    const { user } = await deps.usersService.findOrCreateByTelegram(ctx.from);
+    const updated = await deps.usersService.updatePreferences(user.id, {
+      hideKaiwaTextFirst: hide,
+    });
+    await safeAnswerCallback(ctx, hide ? "Đã bật chế độ nghe trước 🎧" : "Đã tắt ẩn chữ Kaiwa");
+    await safeEditOrReplyHtml(ctx, renderSettingsMessage(updated), settingsKeyboard(updated));
+  });
 }
