@@ -8,6 +8,7 @@ export function createLogger(level: string = process.env.LOG_LEVEL ?? "info") {
         "BOT_TOKEN",
         "GEMINI_API_KEY",
         "DATABASE_URL",
+        "DATABASE_URL_UNPOOLED",
         "DIRECT_URL",
         "CRON_SECRET",
         "WEBHOOK_SECRET",

@@ -15,7 +15,7 @@ COPY src ./src
 
 # Dummy URLs only used during static prisma client codegen at image build time
 ENV DATABASE_URL="postgresql://build:build@localhost:5432/moshi_moshi"
-ENV DIRECT_URL="postgresql://build:build@localhost:5432/moshi_moshi"
+ENV DATABASE_URL_UNPOOLED="postgresql://build:build@localhost:5432/moshi_moshi"
 
 RUN npx prisma generate && npm run build
 

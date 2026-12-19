@@ -31,7 +31,7 @@ services:
         value: ja-JP-KeitaNeural
       - key: DATABASE_URL
         sync: false
-      - key: DIRECT_URL
+      - key: DATABASE_URL_UNPOOLED
         sync: false
       - key: BOT_TOKEN
         sync: false

@@ -1,5 +1,9 @@
-import "dotenv/config";
+import dotenv from "dotenv";
 import { z } from "zod";
+
+// Load .env first, then .env.local (populated by `neon init`) without overriding shell env
+dotenv.config({ path: ".env.local", quiet: true });
+dotenv.config({ path: ".env", quiet: true });
 
 const EnvSchema = z
   .object({
@@ -14,7 +18,7 @@ const EnvSchema = z
     WEBHOOK_SECRET: z.string().optional().or(z.literal("")),
 
     DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
-    DIRECT_URL: z.string().min(1, "DIRECT_URL is required"),
+    DATABASE_URL_UNPOOLED: z.string().min(1, "DATABASE_URL_UNPOOLED is required"),
 
     TTS_PROVIDER: z.enum(["edge"]).default("edge"),
     TTS_VOICE_FEMALE: z.string().default("ja-JP-NanamiNeural"),
