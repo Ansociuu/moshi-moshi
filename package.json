@@ -28,13 +28,13 @@
   },
   "dependencies": {
     "@andresaya/edge-tts": "^1.9.2",
-    "@neon/config": "^1.18.1",
-    "@neon/env": "^2.1.30",
+    "@neon/config": "^1.20.1",
+    "@neon/env": "^2.2.2",
     "@prisma/client": "^6.19.3",
     "dotenv": "^18.0.10",
     "fastify": "^5.12.10",
-    "grammy": "^1.48.0",
-    "node-cron": "^4.6.0",
+    "grammy": "^1.48.1",
+    "node-cron": "^4.7.0",
     "pino": "^10.4.0",
     "ts-fsrs": "^5.4.2",
     "zod": "^4.6.7"
@@ -47,7 +47,7 @@
     "prisma": "^6.19.3",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.76.0",
+    "typescript-eslint": "^8.79.0",
     "vitest": "^3.2.7"
   }
 }
